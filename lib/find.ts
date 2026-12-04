@@ -43,15 +43,24 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
     fetchOpenPullRequests(repo),
   ]);
   const ctx: Context = { repo, me, open };
+  const sorted = [...open].sort(compare[options.order ?? "oldest"]);
   const judged: Judged[] = [];
   let passed = 0;
-  for (const pr of [...open].sort(compare[options.order ?? "oldest"])) {
-    const verdict = await criterion.check(pr, ctx);
-    judged.push({ pr, verdict });
-    if (verdict.pass && ++passed === options.limit) break;
+  // Judge a batch at a time, concurrently, so that criteria that call `gh` do not wait on
+  // one another. The results stay in order, and nothing after the last wanted match is kept.
+  for (let i = 0; i < sorted.length; i += BATCH) {
+    const batch = sorted.slice(i, i + BATCH);
+    const verdicts = await Promise.all(batch.map((pr) => criterion.check(pr, ctx)));
+    for (const [j, verdict] of verdicts.entries()) {
+      judged.push({ pr: batch[j], verdict });
+      if (verdict.pass && ++passed === options.limit) return judged;
+    }
   }
   return judged;
 }
+
+/** How many pull requests are judged at once, and so the most `gh` calls in flight. */
+const BATCH = 16;
 
 /** The open pull requests that meet the criterion. */
 export async function findPullRequests(options: FindOptions = {}): Promise<PullRequest[]> {
