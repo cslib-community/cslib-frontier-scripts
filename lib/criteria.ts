@@ -4,7 +4,9 @@
 // that need an extra `gh` call per pull request (comment bodies, commits) then run only on
 // the few pull requests that are still candidates.
 
-import type { Check, PullRequest } from "./pr.ts";
+import {
+  type Activity, type Check, fetchRemarkedNumbers, type PullRequest, type Remark,
+} from "./pr.ts";
 
 export interface Verdict {
   pass: boolean;
@@ -166,4 +168,108 @@ export const notStacked = allOf(targets("main"), descriptionNotStacked, contains
 export const reviewable = allOf(
   notDraft, notMine, targets("main"), noComments, descriptionNotStacked,
   checksGreen, containsNoOpenHead,
+);
+
+// Criteria for a second look: pull requests the reviewer gave feedback on, where the author
+// has since pushed and replied. `remarkedByMe` costs two searches in all; the others share
+// one `gh` call for each pull request they are asked about.
+
+const remarked = new Map<string, Promise<Set<number>>>();
+
+/** The reviewer has commented on or reviewed the pull request. */
+export const remarkedByMe = new Criterion("remarked by me", async (pr, ctx) => {
+  if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
+  const key = `${ctx.repo} ${ctx.me}`;
+  if (!remarked.has(key)) remarked.set(key, fetchRemarkedNumbers(ctx.repo, ctx.me));
+  return (await remarked.get(key)!).has(pr.number)
+    ? pass(`${ctx.me} has commented`) : fail(`no comment or review by ${ctx.me}`);
+});
+
+const CLAIM_LINE = /^\s*(\*\*)?(CLAIM|CLAIM-RELEASED)\b/;
+const VERDICT_LINE =
+  /^\s*(\*\*)?(APPROVE|REQUEST_CHANGES)\b(?:\*\*)?(?:\s+at\s+([0-9a-f]{7,40}))?/m;
+
+type VerdictKind = "APPROVE" | "REQUEST_CHANGES";
+
+/** The verdict a remark gives, from its verdict line or else from the state of the review. */
+function verdictOf(r: Remark): { kind: VerdictKind; sha?: string } | undefined {
+  const m = VERDICT_LINE.exec(r.body);
+  if (m) return { kind: m[2] as VerdictKind, sha: m[3] };
+  if (r.state === "APPROVED") return { kind: "APPROVE" };
+  if (r.state === "CHANGES_REQUESTED") return { kind: "REQUEST_CHANGES" };
+  return undefined;
+}
+
+/** The reviewer's remarks that say something about the pull request: claim lines do not. */
+function feedbackBy(me: string, activity: Activity): Remark[] {
+  return activity.remarks.filter((r) => r.author === me && !CLAIM_LINE.test(r.body));
+}
+
+const shortSha = (sha: string) => sha.slice(0, 7);
+const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
+
+/** The reviewer's most recent verdict, if there is one, is not an approval. */
+export const notApprovedByMe = new Criterion("not approved by me", async (pr, ctx) => {
+  const mine = feedbackBy(ctx.me, await pr.activity());
+  const last = mine.map(verdictOf).findLast((v) => v !== undefined);
+  if (!last) return pass("no verdict yet");
+  return last.kind === "APPROVE"
+    ? fail(`approved${last.sha ? ` at ${shortSha(last.sha)}` : ""}`) : pass("changes requested");
+});
+
+/**
+ * Since the reviewer's most recent feedback (claim lines aside), the pull request has a
+ * newer commit and its author has commented.
+ */
+export const answeredSinceMyFeedback = new Criterion("answered since my feedback", async (
+  pr, ctx,
+) => {
+  const activity = await pr.activity();
+  const last = feedbackBy(ctx.me, activity).at(-1);
+  if (!last) return fail(`no feedback by ${ctx.me}, only claims`);
+  const commits = activity.commits.filter((c) => c.committedDate > last.at);
+  if (commits.length === 0) return fail(`no commit since my feedback of ${last.at}`);
+  const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > last.at);
+  if (!reply) {
+    return fail(`${commits.length} commit(s) but no comment by ${pr.author} since ${last.at}`);
+  }
+  return pass(`${commits.length} commit(s), and ${pr.author} commented at ${reply.at}`);
+});
+
+const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\buntil=(\S+)/m;
+const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+)/m;
+
+/**
+ * Nobody has given a verdict on the current head, and nobody holds an unexpired claim on
+ * it. Otherwise the next move is the author's, or the review is already under way.
+ */
+export const headNotTaken = new Criterion("head not taken", async (pr) => {
+  const { remarks } = await pr.activity();
+  for (const r of remarks) {
+    const v = verdictOf(r);
+    if (v?.sha && sameCommit(v.sha, pr.head)) {
+      return fail(`${r.author} gave ${v.kind} at the current head ${shortSha(pr.head)}`);
+    }
+  }
+  const released = new Set<string>();
+  for (const r of remarks) {
+    const m = RELEASE.exec(r.body);
+    if (m && sameCommit(m[1], pr.head)) released.add(m[2]);
+  }
+  for (const r of remarks) {
+    const m = CLAIM.exec(r.body);
+    if (!m || !sameCommit(m[1], pr.head) || released.has(m[2])) continue;
+    if (Date.parse(m[3]) > Date.now()) return fail(`${r.author} holds a claim until ${m[3]}`);
+  }
+  return pass(`no verdict or live claim at ${shortSha(pr.head)}`);
+});
+
+/**
+ * The default for picking a pull request to look at again: ready, someone else's, green,
+ * with feedback from the reviewer that the author has since answered with a commit and a
+ * comment, not approved by the reviewer, and with nobody already on the current head.
+ */
+export const awaitingReReview = allOf(
+  remarkedByMe, notDraft, notMine, checksGreen, notApprovedByMe, answeredSinceMyFeedback,
+  headNotTaken,
 );

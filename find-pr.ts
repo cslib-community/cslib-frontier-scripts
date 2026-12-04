@@ -8,6 +8,7 @@ import {
 } from "./lib/criteria.ts";
 import { judgePullRequests, type Order } from "./lib/find.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
+import { report } from "./lib/report.ts";
 
 const HELP = `Usage: node find-pr.ts [options]
 
@@ -71,25 +72,4 @@ const judged = await judgePullRequests({
   limit: values.first ? 1 : values.limit ? Number(values.limit) : undefined,
 });
 
-const matches = judged.filter((j) => j.verdict.pass).map((j) => j.pr);
-
-if (values.json) {
-  const fields = matches.map((pr) => ({
-    number: pr.number, title: pr.title, author: pr.author, url: pr.url,
-    head: pr.head, additions: pr.additions, deletions: pr.deletions, createdAt: pr.createdAt,
-  }));
-  process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
-} else {
-  for (const pr of matches) {
-    const size = `+${pr.additions}/-${pr.deletions}`;
-    console.log(`#${pr.number}\t${pr.author}\t${size}\t${pr.title}`);
-  }
-  if (matches.length === 0) console.log("No pull request meets the criteria.");
-}
-
-if (values.explain) {
-  console.error("\nRejected:");
-  for (const { pr, verdict } of judged) {
-    if (!verdict.pass) console.error(`#${pr.number}\t${pr.author}\t${verdict.reason}`);
-  }
-}
+report(judged, { json: values.json, explain: values.explain });
