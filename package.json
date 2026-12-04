@@ -1,0 +1,10 @@
+{
+  "name": "cslib-frontier-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Personal tooling for reviewing cslib-frontier pull requests",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "find-pr": "node find-pr.ts"
+  }
+}
