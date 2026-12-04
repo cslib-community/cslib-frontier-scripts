@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      # The scripts have no dependencies. TypeScript is installed here only to check types.
+      - name: Install TypeScript
+        run: npm install --no-save --no-package-lock typescript@7 @types/node@24
+      - name: Type-check
+        run: npx tsc --noEmit
+      - name: Smoke test
+        run: node find-pr.ts --help
