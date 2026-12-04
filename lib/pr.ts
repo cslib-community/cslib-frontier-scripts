@@ -56,6 +56,34 @@ export interface Check {
   state?: string;
 }
 
+/** An issue comment or a submitted review. */
+export interface Remark {
+  author: string;
+  /** When the comment was posted or the review submitted. */
+  at: string;
+  body: string;
+  /** For a review: APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED. Null for a comment. */
+  state: string | null;
+}
+
+export interface Commit {
+  oid: string;
+  committedDate: string;
+}
+
+/** What happened on a pull request: who said what and when, and when commits were made. */
+export interface Activity {
+  /** Issue comments and reviews, oldest first. */
+  remarks: Remark[];
+  commits: Commit[];
+}
+
+interface ActivityView {
+  comments: { author: { login: string } | null; createdAt: string; body: string }[];
+  reviews: { author: { login: string } | null; submittedAt: string; body: string; state: string }[];
+  commits: Commit[];
+}
+
 export class PullRequest {
   readonly repo: string;
   readonly number: number;
@@ -85,6 +113,7 @@ export class PullRequest {
   private remarksPromise: Promise<string[]> | undefined;
   private checksPromise: Promise<Check[]> | undefined;
   private commitsPromise: Promise<string[]> | undefined;
+  private activityPromise: Promise<Activity> | undefined;
 
   constructor(repo: string, n: ListNode) {
     this.repo = repo;
@@ -133,6 +162,22 @@ export class PullRequest {
       .then((r) => r.commits.map((c) => c.oid));
     return this.commitsPromise;
   }
+
+  /** Comments and reviews with author and time, and commits with dates. Fetched once. */
+  activity(): Promise<Activity> {
+    this.activityPromise ??= this.view<ActivityView>("comments,reviews,commits").then((r) => ({
+      remarks: [
+        ...r.comments.map((c) => ({
+          author: c.author?.login ?? "ghost", at: c.createdAt, body: c.body ?? "", state: null,
+        })),
+        ...r.reviews.map((v) => ({
+          author: v.author?.login ?? "ghost", at: v.submittedAt, body: v.body ?? "", state: v.state,
+        })),
+      ].sort((a, b) => a.at.localeCompare(b.at)),
+      commits: r.commits.map((c) => ({ oid: c.oid, committedDate: c.committedDate })),
+    }));
+    return this.activityPromise;
+  }
 }
 
 /** Every open pull request of `repo`, drafts included, oldest first. */
@@ -145,4 +190,17 @@ export async function fetchOpenPullRequests(repo = DEFAULT_REPO): Promise<PullRe
   ])) as { data: { repository: { pullRequests: { nodes: ListNode[] } } } }[];
   return pages.flatMap((p) => p.data.repository.pullRequests.nodes)
     .map((n) => new PullRequest(repo, n));
+}
+
+/**
+ * The numbers of the open pull requests of `repo` that `login` has commented on or reviewed.
+ * Two searches, so that a criterion can tell without a call for each pull request.
+ */
+export async function fetchRemarkedNumbers(repo: string, login: string): Promise<Set<number>> {
+  const search = (flag: string) => ghJson<{ number: number }[]>([
+    "search", "prs", "--repo", repo, "--state", "open", flag, login,
+    "--json", "number", "--limit", "1000",
+  ]);
+  const found = await Promise.all([search("--commenter"), search("--reviewed-by")]);
+  return new Set(found.flat().map((f) => f.number));
 }

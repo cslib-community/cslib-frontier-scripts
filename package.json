@@ -5,6 +5,7 @@
   "description": "Personal tooling for reviewing cslib-frontier pull requests",
   "engines": { "node": ">=24" },
   "scripts": {
-    "find-pr": "node find-pr.ts"
+    "find-pr": "node find-pr.ts",
+    "re-review-pr": "node re-review-pr.ts"
   }
 }
