@@ -16,10 +16,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      # The scripts have no dependencies. TypeScript is installed here only to check types.
-      - name: Install TypeScript
-        run: npm install --no-save --no-package-lock typescript@7 @types/node@24
+          cache: npm
+      # The scripts have no runtime dependencies. This installs the development tools,
+      # TypeScript and Prettier, at the versions in package-lock.json.
+      - name: Install development tools
+        run: npm ci
+      - name: Check formatting
+        run: npm run format:check
       - name: Type-check
-        run: npx tsc --noEmit
+        run: npm run typecheck
       - name: Smoke test
         run: node find-pr.ts --help && node re-review-pr.ts --help

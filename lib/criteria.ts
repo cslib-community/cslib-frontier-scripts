@@ -5,7 +5,11 @@
 // the few pull requests that are still candidates.
 
 import {
-  type Activity, type Check, fetchRemarkedNumbers, type PullRequest, type Remark,
+  type Activity,
+  type Check,
+  fetchRemarkedNumbers,
+  type PullRequest,
+  type Remark,
 } from "./pr.ts";
 
 export interface Verdict {
@@ -37,9 +41,15 @@ export class Criterion {
     return this.fn(pr, ctx);
   }
 
-  and(...others: Criterion[]): Criterion { return allOf(this, ...others); }
-  or(...others: Criterion[]): Criterion { return anyOf(this, ...others); }
-  not(): Criterion { return not(this); }
+  and(...others: Criterion[]): Criterion {
+    return allOf(this, ...others);
+  }
+  or(...others: Criterion[]): Criterion {
+    return anyOf(this, ...others);
+  }
+  not(): Criterion {
+    return not(this);
+  }
 }
 
 const pass = (reason: string): Verdict => ({ pass: true, reason });
@@ -82,23 +92,28 @@ export function not(c: Criterion): Criterion {
 
 /** Still open. Only a pull request fetched by number can be anything else. */
 export const isOpen = new Criterion("still open", (pr) =>
-  pr.state === "OPEN" ? pass("open") : fail(`is ${pr.state.toLowerCase()}`));
+  pr.state === "OPEN" ? pass("open") : fail(`is ${pr.state.toLowerCase()}`),
+);
 
 export const notDraft = new Criterion("not a draft", (pr) =>
-  pr.isDraft ? fail("is a draft") : pass("ready for review"));
+  pr.isDraft ? fail("is a draft") : pass("ready for review"),
+);
 
 /** Not written by the reviewer. */
 export const notMine = new Criterion("not mine", (pr, ctx) =>
-  pr.author === ctx.me ? fail(`authored by ${ctx.me}`) : pass(`authored by ${pr.author}`));
+  pr.author === ctx.me ? fail(`authored by ${ctx.me}`) : pass(`authored by ${pr.author}`),
+);
 
 export function authoredBy(...logins: string[]): Criterion {
   return new Criterion(`authored by ${logins.join(" or ")}`, (pr) =>
-    logins.includes(pr.author) ? pass(pr.author) : fail(`authored by ${pr.author}`));
+    logins.includes(pr.author) ? pass(pr.author) : fail(`authored by ${pr.author}`),
+  );
 }
 
 export function targets(base = "main"): Criterion {
   return new Criterion(`targets ${base}`, (pr) =>
-    pr.base === base ? pass(base) : fail(`targets ${pr.base}`));
+    pr.base === base ? pass(base) : fail(`targets ${pr.base}`),
+  );
 }
 
 /** No issue comment and no review: nobody has claimed it or said anything about it. */
@@ -128,12 +143,14 @@ export const descriptionNotStacked = new Criterion("description not stacked", (p
 
 export function maxAdditions(limit: number): Criterion {
   return new Criterion(`at most ${limit} added lines`, (pr) =>
-    pr.additions <= limit ? pass(`+${pr.additions}`) : fail(`+${pr.additions}`));
+    pr.additions <= limit ? pass(`+${pr.additions}`) : fail(`+${pr.additions}`),
+  );
 }
 
 export function titleMatches(pattern: RegExp): Criterion {
   return new Criterion(`title matches ${pattern}`, (pr) =>
-    pattern.test(pr.title) ? pass(pr.title) : fail("no match"));
+    pattern.test(pr.title) ? pass(pr.title) : fail("no match"),
+  );
 }
 
 /**
@@ -147,8 +164,10 @@ export const checksGreen = new Criterion("checks green", async (pr) => {
   const outcome = (c: Check) => c.conclusion || c.state || c.status || "PENDING";
   const bad = (await pr.checks()).filter((c) => !GREEN.has(outcome(c)));
   if (bad.length === 0) return fail(`check state is ${pr.checkState}`);
-  return fail(`${bad[0].name ?? bad[0].context}: ${outcome(bad[0])}` +
-    (bad.length > 1 ? ` (and ${bad.length - 1} more)` : ""));
+  return fail(
+    `${bad[0].name ?? bad[0].context}: ${outcome(bad[0])}` +
+      (bad.length > 1 ? ` (and ${bad.length - 1} more)` : ""),
+  );
 });
 
 const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
@@ -170,8 +189,13 @@ export const notStacked = allOf(targets("main"), descriptionNotStacked, contains
  * unstacked and green. Ordered cheapest first.
  */
 export const reviewable = allOf(
-  notDraft, notMine, targets("main"), noComments, descriptionNotStacked,
-  checksGreen, containsNoOpenHead,
+  notDraft,
+  notMine,
+  targets("main"),
+  noComments,
+  descriptionNotStacked,
+  checksGreen,
+  containsNoOpenHead,
 );
 
 // Criteria for a second look: pull requests the reviewer gave a verdict on, where the head
@@ -186,7 +210,8 @@ export const remarkedByMe = new Criterion("remarked by me", async (pr, ctx) => {
   const key = `${ctx.repo} ${ctx.me}`;
   if (!remarked.has(key)) remarked.set(key, fetchRemarkedNumbers(ctx.repo, ctx.me));
   return (await remarked.get(key)!).has(pr.number)
-    ? pass(`${ctx.me} has commented`) : fail(`no comment or review by ${ctx.me}`);
+    ? pass(`${ctx.me} has commented`)
+    : fail(`no comment or review by ${ctx.me}`);
 });
 
 const VERDICT_LINE =
@@ -208,9 +233,13 @@ interface GivenVerdict {
  */
 function verdictOf(r: Remark): GivenVerdict | undefined {
   const m = VERDICT_LINE.exec(r.body);
-  const kind: VerdictKind | undefined = m ? m[2] as VerdictKind
-    : r.state === "APPROVED" ? "APPROVE"
-    : r.state === "CHANGES_REQUESTED" ? "REQUEST_CHANGES" : undefined;
+  const kind: VerdictKind | undefined = m
+    ? (m[2] as VerdictKind)
+    : r.state === "APPROVED"
+      ? "APPROVE"
+      : r.state === "CHANGES_REQUESTED"
+        ? "REQUEST_CHANGES"
+        : undefined;
   if (!kind) return undefined;
   return { kind, by: r.author, at: r.at, sha: m?.[3] ?? r.commit ?? undefined };
 }
@@ -238,27 +267,32 @@ function coversHead(v: GivenVerdict, pr: PullRequest, activity: Activity): boole
  * anything. The head has moved when it is not the commit the verdict names; for a verdict
  * that names no commit, when a commit is dated after it.
  */
-export const answeredSinceMyVerdict = new Criterion("answered since my verdict", async (
-  pr, ctx,
-) => {
-  const activity = await pr.activity();
-  const mine = activity.remarks.filter((r) => r.author === ctx.me).map(verdictOf)
-    .findLast((v) => v !== undefined);
-  if (!mine) return fail(`no verdict by ${ctx.me}`);
-  if (mine.sha) {
-    if (sameCommit(mine.sha, pr.head)) {
-      return fail(`my ${mine.kind} is at the current head ${shortSha(pr.head)}`);
+export const answeredSinceMyVerdict = new Criterion(
+  "answered since my verdict",
+  async (pr, ctx) => {
+    const activity = await pr.activity();
+    const mine = activity.remarks
+      .filter((r) => r.author === ctx.me)
+      .map(verdictOf)
+      .findLast((v) => v !== undefined);
+    if (!mine) return fail(`no verdict by ${ctx.me}`);
+    if (mine.sha) {
+      if (sameCommit(mine.sha, pr.head)) {
+        return fail(`my ${mine.kind} is at the current head ${shortSha(pr.head)}`);
+      }
+    } else if (!activity.commits.some((c) => c.committedDate > mine.at)) {
+      return fail(`no commit since my ${mine.kind} of ${mine.at}`);
     }
-  } else if (!activity.commits.some((c) => c.committedDate > mine.at)) {
-    return fail(`no commit since my ${mine.kind} of ${mine.at}`);
-  }
-  const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > mine.at);
-  if (!reply) {
-    return fail(`new head but no comment by ${pr.author} since my ${mine.kind} of ${mine.at}`);
-  }
-  const from = mine.sha ? ` at ${shortSha(mine.sha)}` : "";
-  return pass(`head moved past my ${mine.kind}${from}, and ${pr.author} commented at ${reply.at}`);
-});
+    const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > mine.at);
+    if (!reply) {
+      return fail(`new head but no comment by ${pr.author} since my ${mine.kind} of ${mine.at}`);
+    }
+    const from = mine.sha ? ` at ${shortSha(mine.sha)}` : "";
+    return pass(
+      `head moved past my ${mine.kind}${from}, and ${pr.author} commented at ${reply.at}`,
+    );
+  },
+);
 
 const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\buntil=(\S+)/m;
 const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+)/m;
@@ -296,5 +330,10 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
  * a comment, and with nobody already on the current head.
  */
 export const awaitingReReview = allOf(
-  remarkedByMe, notDraft, notMine, checksGreen, answeredSinceMyVerdict, headNotTaken,
+  remarkedByMe,
+  notDraft,
+  notMine,
+  checksGreen,
+  answeredSinceMyVerdict,
+  headNotTaken,
 );

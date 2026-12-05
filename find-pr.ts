@@ -3,8 +3,19 @@
 
 import { parseArgs } from "node:util";
 import {
-  allOf, authoredBy, checksGreen, containsNoOpenHead, type Criterion, descriptionNotStacked,
-  maxAdditions, noClaimOrVerdict, noComments, notDraft, notMine, targets, titleMatches,
+  allOf,
+  authoredBy,
+  checksGreen,
+  containsNoOpenHead,
+  type Criterion,
+  descriptionNotStacked,
+  maxAdditions,
+  noClaimOrVerdict,
+  noComments,
+  notDraft,
+  notMine,
+  targets,
+  titleMatches,
 } from "./lib/criteria.ts";
 import { judgePullRequests, type Order } from "./lib/find.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";

@@ -96,7 +96,10 @@ export interface Activity {
 interface ActivityView {
   comments: { author: { login: string } | null; createdAt: string; body: string }[];
   reviews: {
-    author: { login: string } | null; submittedAt: string; body: string; state: string;
+    author: { login: string } | null;
+    submittedAt: string;
+    body: string;
+    state: string;
     commit: { oid: string } | null;
   }[];
   commits: Commit[];
@@ -164,23 +167,26 @@ export class PullRequest {
   /** Bodies of every issue comment and review. Fetched once, on first use. */
   remarks(): Promise<string[]> {
     if (this.commentCount + this.reviewCount === 0) return Promise.resolve([]);
-    this.remarksPromise ??= this.view<{ comments: { body: string }[]; reviews: { body: string }[] }>(
-      "comments,reviews",
-    ).then((r) => [...r.comments, ...r.reviews].map((x) => x.body ?? ""));
+    this.remarksPromise ??= this.view<{
+      comments: { body: string }[];
+      reviews: { body: string }[];
+    }>("comments,reviews").then((r) => [...r.comments, ...r.reviews].map((x) => x.body ?? ""));
     return this.remarksPromise;
   }
 
   /** The individual checks on the head commit. Fetched once, on first use. */
   checks(): Promise<Check[]> {
-    this.checksPromise ??= this.view<{ statusCheckRollup: Check[] }>("statusCheckRollup")
-      .then((r) => r.statusCheckRollup ?? []);
+    this.checksPromise ??= this.view<{ statusCheckRollup: Check[] }>("statusCheckRollup").then(
+      (r) => r.statusCheckRollup ?? [],
+    );
     return this.checksPromise;
   }
 
   /** The SHAs of the commits the pull request adds to its base. Fetched once, on first use. */
   commits(): Promise<string[]> {
-    this.commitsPromise ??= this.view<{ commits: { oid: string }[] }>("commits")
-      .then((r) => r.commits.map((c) => c.oid));
+    this.commitsPromise ??= this.view<{ commits: { oid: string }[] }>("commits").then((r) =>
+      r.commits.map((c) => c.oid),
+    );
     return this.commitsPromise;
   }
 
@@ -189,11 +195,17 @@ export class PullRequest {
     this.activityPromise ??= this.view<ActivityView>("comments,reviews,commits").then((r) => ({
       remarks: [
         ...r.comments.map((c) => ({
-          author: c.author?.login ?? "ghost", at: c.createdAt, body: c.body ?? "", state: null,
+          author: c.author?.login ?? "ghost",
+          at: c.createdAt,
+          body: c.body ?? "",
+          state: null,
           commit: null,
         })),
         ...r.reviews.map((v) => ({
-          author: v.author?.login ?? "ghost", at: v.submittedAt, body: v.body ?? "", state: v.state,
+          author: v.author?.login ?? "ghost",
+          at: v.submittedAt,
+          body: v.body ?? "",
+          state: v.state,
           commit: v.commit?.oid ?? null,
         })),
       ].sort((a, b) => a.at.localeCompare(b.at)),
@@ -207,11 +219,22 @@ export class PullRequest {
 export async function fetchOpenPullRequests(repo = DEFAULT_REPO): Promise<PullRequest[]> {
   const [owner, name] = repo.split("/");
   // With --paginate and --slurp, gh prints one JSON array holding every page's response.
-  const pages = JSON.parse(await gh([
-    "api", "graphql", "--paginate", "--slurp",
-    "-f", `query=${LIST_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`,
-  ])) as { data: { repository: { pullRequests: { nodes: ListNode[] } } } }[];
-  return pages.flatMap((p) => p.data.repository.pullRequests.nodes)
+  const pages = JSON.parse(
+    await gh([
+      "api",
+      "graphql",
+      "--paginate",
+      "--slurp",
+      "-f",
+      `query=${LIST_QUERY}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+    ]),
+  ) as { data: { repository: { pullRequests: { nodes: ListNode[] } } } }[];
+  return pages
+    .flatMap((p) => p.data.repository.pullRequests.nodes)
     .map((n) => new PullRequest(repo, n));
 }
 
@@ -219,8 +242,16 @@ export async function fetchOpenPullRequests(repo = DEFAULT_REPO): Promise<PullRe
 export async function fetchPullRequest(repo: string, number: number): Promise<PullRequest> {
   const [owner, name] = repo.split("/");
   const response = await ghJson<{ data: { repository: { pullRequest: ListNode } } }>([
-    "api", "graphql", "-f", `query=${ONE_QUERY}`,
-    "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`,
+    "api",
+    "graphql",
+    "-f",
+    `query=${ONE_QUERY}`,
+    "-f",
+    `owner=${owner}`,
+    "-f",
+    `name=${name}`,
+    "-F",
+    `number=${number}`,
   ]);
   return new PullRequest(repo, response.data.repository.pullRequest);
 }
@@ -230,10 +261,21 @@ export async function fetchPullRequest(repo: string, number: number): Promise<Pu
  * Two searches, so that a criterion can tell without a call for each pull request.
  */
 export async function fetchRemarkedNumbers(repo: string, login: string): Promise<Set<number>> {
-  const search = (flag: string) => ghJson<{ number: number }[]>([
-    "search", "prs", "--repo", repo, "--state", "open", flag, login,
-    "--json", "number", "--limit", "1000",
-  ]);
+  const search = (flag: string) =>
+    ghJson<{ number: number }[]>([
+      "search",
+      "prs",
+      "--repo",
+      repo,
+      "--state",
+      "open",
+      flag,
+      login,
+      "--json",
+      "number",
+      "--limit",
+      "1000",
+    ]);
   const found = await Promise.all([search("--commenter"), search("--reviewed-by")]);
   return new Set(found.flat().map((f) => f.number));
 }
