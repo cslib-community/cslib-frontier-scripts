@@ -6,8 +6,12 @@ Personal tooling for reviewing pull requests in
 ## Requirements
 
 - Node 24 or later, which runs the TypeScript files directly. There is no build step and
-  there are no dependencies.
+  there are no runtime dependencies, so the scripts run without `npm install`.
 - The [`gh`](https://cli.github.com) CLI, signed in (`gh auth status`).
+
+To work on the scripts, run `npm install` once for the development tools,
+[Prettier](https://prettier.io) and TypeScript. Before committing, format with
+`npm run format` and check types with `npm run typecheck`. CI checks both.
 
 ## Finding a pull request to review
 

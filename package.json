@@ -3,9 +3,19 @@
   "private": true,
   "type": "module",
   "description": "Personal tooling for reviewing cslib-frontier pull requests",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "find-pr": "node find-pr.ts",
-    "re-review-pr": "node re-review-pr.ts"
+    "re-review-pr": "node re-review-pr.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "prettier": "3.10.2",
+    "typescript": "^7.0.2"
   }
 }

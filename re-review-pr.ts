@@ -3,8 +3,17 @@
 
 import { parseArgs } from "node:util";
 import {
-  allOf, answeredSinceMyVerdict, authoredBy, checksGreen, type Criterion, headNotTaken,
-  isOpen, notDraft, notMine, remarkedByMe, titleMatches,
+  allOf,
+  answeredSinceMyVerdict,
+  authoredBy,
+  checksGreen,
+  type Criterion,
+  headNotTaken,
+  isOpen,
+  notDraft,
+  notMine,
+  remarkedByMe,
+  titleMatches,
 } from "./lib/criteria.ts";
 import { judgePullRequest, judgePullRequests, type Order } from "./lib/find.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
@@ -72,15 +81,19 @@ if (values.pr !== undefined) {
     process.exit(2);
   }
   const { pr, verdict } = await judgePullRequest(number, {
-    repo: values.repo, me: values.me, criterion: allOf(...criteria),
+    repo: values.repo,
+    me: values.me,
+    criterion: allOf(...criteria),
   });
   if (values.json) {
     const fields = { number: pr.number, qualifies: verdict.pass, reason: verdict.reason };
     process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
   } else {
-    console.log(verdict.pass
-      ? `#${pr.number} qualifies for re-review at ${pr.head.slice(0, 7)}`
-      : `#${pr.number} does not qualify: ${verdict.reason}`);
+    console.log(
+      verdict.pass
+        ? `#${pr.number} qualifies for re-review at ${pr.head.slice(0, 7)}`
+        : `#${pr.number} does not qualify: ${verdict.reason}`,
+    );
   }
   process.exit(verdict.pass ? 0 : 1);
 }
@@ -98,6 +111,7 @@ const judged = await judgePullRequests({
 });
 
 // Most open pull requests are ones I never commented on. Saying so for each is noise.
-const relevant = judged.filter((j) =>
-  j.verdict.pass || !j.verdict.reason.startsWith(remarkedByMe.name));
+const relevant = judged.filter(
+  (j) => j.verdict.pass || !j.verdict.reason.startsWith(remarkedByMe.name),
+);
 report(relevant, { json: values.json, explain: values.explain });

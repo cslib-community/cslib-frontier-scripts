@@ -38,10 +38,7 @@ const compare: Record<Order, (a: PullRequest, b: PullRequest) => number> = {
 export async function judgePullRequests(options: FindOptions = {}): Promise<Judged[]> {
   const repo = options.repo ?? DEFAULT_REPO;
   const criterion = options.criterion ?? reviewable;
-  const [me, open] = await Promise.all([
-    options.me ?? currentLogin(),
-    fetchOpenPullRequests(repo),
-  ]);
+  const [me, open] = await Promise.all([options.me ?? currentLogin(), fetchOpenPullRequests(repo)]);
   const ctx: Context = { repo, me, open };
   const sorted = [...open].sort(compare[options.order ?? "oldest"]);
   const judged: Judged[] = [];
@@ -64,10 +61,14 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
  * the context has no list of the open ones: do not use a criterion that reads `ctx.open`.
  */
 export async function judgePullRequest(
-  number: number, options: Pick<FindOptions, "repo" | "criterion" | "me"> = {},
+  number: number,
+  options: Pick<FindOptions, "repo" | "criterion" | "me"> = {},
 ): Promise<Judged> {
   const repo = options.repo ?? DEFAULT_REPO;
-  const [me, pr] = await Promise.all([options.me ?? currentLogin(), fetchPullRequest(repo, number)]);
+  const [me, pr] = await Promise.all([
+    options.me ?? currentLogin(),
+    fetchPullRequest(repo, number),
+  ]);
   return { pr, verdict: await (options.criterion ?? reviewable).check(pr, { repo, me, open: [] }) };
 }
 

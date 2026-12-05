@@ -1,8 +1,13 @@
 version: 2
 updates:
-  # The actions used by the workflows. There is no npm entry because package.json has no
-  # dependencies: the TypeScript version CI installs is pinned in .github/workflows/ci.yml.
+  # The actions used by the workflows.
   - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  # The development tools in package.json: TypeScript and Prettier. A Prettier update can
+  # change the formatting, so run `npm run format` on its pull request.
+  - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly

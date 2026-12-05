@@ -13,8 +13,14 @@ export function report(judged: Judged[], options: ReportOptions = {}): void {
 
   if (options.json) {
     const fields = matches.map((pr) => ({
-      number: pr.number, title: pr.title, author: pr.author, url: pr.url,
-      head: pr.head, additions: pr.additions, deletions: pr.deletions, createdAt: pr.createdAt,
+      number: pr.number,
+      title: pr.title,
+      author: pr.author,
+      url: pr.url,
+      head: pr.head,
+      additions: pr.additions,
+      deletions: pr.deletions,
+      createdAt: pr.createdAt,
     }));
     process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
   } else {
