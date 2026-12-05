@@ -8,26 +8,39 @@ import { gh, ghJson } from "./gh.ts";
 
 export const DEFAULT_REPO = "cslib-community/cslib-frontier";
 
+const NODE_FIELDS = `
+  number title url state isDraft baseRefName headRefName headRefOid
+  additions deletions changedFiles body createdAt updatedAt
+  author { login }
+  comments { totalCount }
+  reviews { totalCount }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
+
 const LIST_QUERY = `
 query($owner: String!, $name: String!, $endCursor: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 50, after: $endCursor,
                  orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
-      nodes {
-        number title url isDraft baseRefName headRefName headRefOid
-        additions deletions changedFiles body createdAt updatedAt
-        author { login }
-        comments { totalCount }
-        reviews { totalCount }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+      nodes {${NODE_FIELDS}
       }
     }
   }
 }`;
 
+const ONE_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {${NODE_FIELDS}
+    }
+  }
+}`;
+
+export type State = "OPEN" | "MERGED" | "CLOSED";
+
 interface ListNode {
   number: number;
+  state: State;
   title: string;
   url: string;
   isDraft: boolean;
@@ -64,6 +77,8 @@ export interface Remark {
   body: string;
   /** For a review: APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED. Null for a comment. */
   state: string | null;
+  /** For a review: the commit it was submitted on. Null for a comment. */
+  commit: string | null;
 }
 
 export interface Commit {
@@ -80,7 +95,10 @@ export interface Activity {
 
 interface ActivityView {
   comments: { author: { login: string } | null; createdAt: string; body: string }[];
-  reviews: { author: { login: string } | null; submittedAt: string; body: string; state: string }[];
+  reviews: {
+    author: { login: string } | null; submittedAt: string; body: string; state: string;
+    commit: { oid: string } | null;
+  }[];
   commits: Commit[];
 }
 
@@ -90,6 +108,8 @@ export class PullRequest {
   readonly title: string;
   readonly url: string;
   readonly author: string;
+  /** Always OPEN for a pull request from `fetchOpenPullRequests`. */
+  readonly state: State;
   readonly isDraft: boolean;
   readonly base: string;
   readonly headRef: string;
@@ -121,6 +141,7 @@ export class PullRequest {
     this.title = n.title;
     this.url = n.url;
     this.author = n.author?.login ?? "ghost";
+    this.state = n.state;
     this.isDraft = n.isDraft;
     this.base = n.baseRefName;
     this.headRef = n.headRefName;
@@ -169,9 +190,11 @@ export class PullRequest {
       remarks: [
         ...r.comments.map((c) => ({
           author: c.author?.login ?? "ghost", at: c.createdAt, body: c.body ?? "", state: null,
+          commit: null,
         })),
         ...r.reviews.map((v) => ({
           author: v.author?.login ?? "ghost", at: v.submittedAt, body: v.body ?? "", state: v.state,
+          commit: v.commit?.oid ?? null,
         })),
       ].sort((a, b) => a.at.localeCompare(b.at)),
       commits: r.commits.map((c) => ({ oid: c.oid, committedDate: c.committedDate })),
@@ -190,6 +213,16 @@ export async function fetchOpenPullRequests(repo = DEFAULT_REPO): Promise<PullRe
   ])) as { data: { repository: { pullRequests: { nodes: ListNode[] } } } }[];
   return pages.flatMap((p) => p.data.repository.pullRequests.nodes)
     .map((n) => new PullRequest(repo, n));
+}
+
+/** One pull request of `repo`, whatever its state. */
+export async function fetchPullRequest(repo: string, number: number): Promise<PullRequest> {
+  const [owner, name] = repo.split("/");
+  const response = await ghJson<{ data: { repository: { pullRequest: ListNode } } }>([
+    "api", "graphql", "-f", `query=${ONE_QUERY}`,
+    "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`,
+  ]);
+  return new PullRequest(repo, response.data.repository.pullRequest);
 }
 
 /**
