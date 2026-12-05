@@ -55,26 +55,41 @@ node re-review-pr.ts
 lists the open pull requests that are waiting for your second look. Each one is
 
 - not a draft and not yours,
-- one you commented on or reviewed, without your most recent verdict being `APPROVE`,
-- answered: since your most recent feedback there is at least one commit and at least one
-  comment or review by the author,
+- one you gave a verdict on,
+- answered: since your most recent verdict the head has moved and the author has commented,
 - green, and
-- not taken: nobody has a verdict or an unexpired claim on the current head.
+- not taken: nobody, you included, has a verdict that covers the current head, and nobody
+  holds an unexpired claim on it.
 
 It takes `--first`, `--limit`, `--order`, `--author`, `--title`, `--json`, `--explain` and
 `--any-checks` as `find-pr.ts` does, and `--allow-taken` to relax the last criterion.
 `--explain` lists only the rejected pull requests you commented on.
 
+The repository moves fast, so a pull request that was listed can be approved or merged a
+few minutes later. Check again right before you claim one:
+
+```
+node re-review-pr.ts --pr 10095
+```
+
+judges that one pull request by the same criteria and says why. Its exit status is 0 when
+the pull request qualifies and 1 when it does not, which includes a pull request that has
+been merged or closed. With `--json` it prints `number`, `qualifies` and `reason`.
+
 How the terms are read:
 
-- **Feedback** is any comment or review of yours except a `CLAIM` or `CLAIM-RELEASED` line.
-  If you comment again after the author's fix, that comment is your most recent feedback, and
-  the pull request drops off the list until the author pushes and replies again.
 - **A verdict** is a line that starts with `APPROVE` or `REQUEST_CHANGES` (bold or not), or
-  a GitHub review that approves or requests changes. `at <sha>` on that line says which
-  commit it is about.
-- **A commit since your feedback** is one whose commit date is later than the feedback. A
-  rebase gives commits new dates, so a force-push counts.
+  a GitHub review that approves or requests changes. It is about the commit that `at <sha>`
+  on that line names, or else the commit the GitHub review was submitted on.
+- **Your most recent verdict** is the anchor. Your other comments and your `CLAIM` lines do
+  not make a pull request qualify, and commenting after the author's fix does not take it
+  off the list.
+- **The head has moved** when the current head is not the commit your verdict is about. A
+  verdict that names no commit falls back to dates: some commit must be dated after it.
+- **A verdict covers the current head** when it is about the head commit, or names no
+  commit and was given after the head was committed. An approval of an older head covers
+  nothing, whoever gave it: a pull request you approved comes back when the author pushes
+  and comments again.
 
 ## Using the library
 
@@ -92,8 +107,9 @@ console.log(pr?.number, pr?.title);
 - `lib/criteria.ts`: the `Criterion` class, the combinators `allOf`, `anyOf` and `not`, the
   built-in criteria, and the presets `reviewable`, `notStacked` and `awaitingReReview`.
 - `lib/find.ts`: `findPullRequests`, `pickPullRequest` and `judgePullRequests`, which also
-  returns the rejected pull requests with the reason.
-- `lib/pr.ts`: the `PullRequest` class and `fetchOpenPullRequests`.
+  returns the rejected pull requests with the reason, and `judgePullRequest` for one
+  pull request by number.
+- `lib/pr.ts`: the `PullRequest` class, `fetchOpenPullRequests` and `fetchPullRequest`.
 - `lib/report.ts`: prints matches and rejections for the scripts.
 - `lib/gh.ts`: the wrapper around `gh`.
 

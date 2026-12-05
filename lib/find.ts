@@ -1,7 +1,7 @@
 // Find pull requests that meet a criterion.
 
 import { currentLogin } from "./gh.ts";
-import { DEFAULT_REPO, fetchOpenPullRequests, PullRequest } from "./pr.ts";
+import { DEFAULT_REPO, fetchOpenPullRequests, fetchPullRequest, PullRequest } from "./pr.ts";
 import { type Context, type Criterion, reviewable, type Verdict } from "./criteria.ts";
 
 export type Order = "oldest" | "newest" | "smallest" | "largest";
@@ -57,6 +57,18 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
     }
   }
   return judged;
+}
+
+/**
+ * Judge one pull request by number, whatever its state. Fetches only that pull request, so
+ * the context has no list of the open ones: do not use a criterion that reads `ctx.open`.
+ */
+export async function judgePullRequest(
+  number: number, options: Pick<FindOptions, "repo" | "criterion" | "me"> = {},
+): Promise<Judged> {
+  const repo = options.repo ?? DEFAULT_REPO;
+  const [me, pr] = await Promise.all([options.me ?? currentLogin(), fetchPullRequest(repo, number)]);
+  return { pr, verdict: await (options.criterion ?? reviewable).check(pr, { repo, me, open: [] }) };
 }
 
 /** How many pull requests are judged at once, and so the most `gh` calls in flight. */

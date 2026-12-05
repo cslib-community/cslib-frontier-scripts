@@ -80,6 +80,10 @@ export function not(c: Criterion): Criterion {
 
 // Cheap criteria: they read only what `gh pr list` returned.
 
+/** Still open. Only a pull request fetched by number can be anything else. */
+export const isOpen = new Criterion("still open", (pr) =>
+  pr.state === "OPEN" ? pass("open") : fail(`is ${pr.state.toLowerCase()}`));
+
 export const notDraft = new Criterion("not a draft", (pr) =>
   pr.isDraft ? fail("is a draft") : pass("ready for review"));
 
@@ -170,9 +174,9 @@ export const reviewable = allOf(
   checksGreen, containsNoOpenHead,
 );
 
-// Criteria for a second look: pull requests the reviewer gave feedback on, where the author
-// has since pushed and replied. `remarkedByMe` costs two searches in all; the others share
-// one `gh` call for each pull request they are asked about.
+// Criteria for a second look: pull requests the reviewer gave a verdict on, where the head
+// has since moved and the author has replied. `remarkedByMe` costs two searches in all; the
+// others share one `gh` call for each pull request they are asked about.
 
 const remarked = new Map<string, Promise<Set<number>>>();
 
@@ -185,70 +189,92 @@ export const remarkedByMe = new Criterion("remarked by me", async (pr, ctx) => {
     ? pass(`${ctx.me} has commented`) : fail(`no comment or review by ${ctx.me}`);
 });
 
-const CLAIM_LINE = /^\s*(\*\*)?(CLAIM|CLAIM-RELEASED)\b/;
 const VERDICT_LINE =
   /^\s*(\*\*)?(APPROVE|REQUEST_CHANGES)\b(?:\*\*)?(?:\s+at\s+([0-9a-f]{7,40}))?/m;
 
 type VerdictKind = "APPROVE" | "REQUEST_CHANGES";
 
-/** The verdict a remark gives, from its verdict line or else from the state of the review. */
-function verdictOf(r: Remark): { kind: VerdictKind; sha?: string } | undefined {
-  const m = VERDICT_LINE.exec(r.body);
-  if (m) return { kind: m[2] as VerdictKind, sha: m[3] };
-  if (r.state === "APPROVED") return { kind: "APPROVE" };
-  if (r.state === "CHANGES_REQUESTED") return { kind: "REQUEST_CHANGES" };
-  return undefined;
+interface GivenVerdict {
+  kind: VerdictKind;
+  by: string;
+  at: string;
+  /** The commit the verdict is about, when the remark says so. */
+  sha?: string;
 }
 
-/** The reviewer's remarks that say something about the pull request: claim lines do not. */
-function feedbackBy(me: string, activity: Activity): Remark[] {
-  return activity.remarks.filter((r) => r.author === me && !CLAIM_LINE.test(r.body));
+/**
+ * The verdict a remark gives, from its verdict line or else from the state of the review.
+ * The commit is the one the line names, or else the one the review was submitted on.
+ */
+function verdictOf(r: Remark): GivenVerdict | undefined {
+  const m = VERDICT_LINE.exec(r.body);
+  const kind: VerdictKind | undefined = m ? m[2] as VerdictKind
+    : r.state === "APPROVED" ? "APPROVE"
+    : r.state === "CHANGES_REQUESTED" ? "REQUEST_CHANGES" : undefined;
+  if (!kind) return undefined;
+  return { kind, by: r.author, at: r.at, sha: m?.[3] ?? r.commit ?? undefined };
 }
 
 const shortSha = (sha: string) => sha.slice(0, 7);
 const sameCommit = (a: string, b: string) => a.startsWith(b) || b.startsWith(a);
 
-/** The reviewer's most recent verdict, if there is one, is not an approval. */
-export const notApprovedByMe = new Criterion("not approved by me", async (pr, ctx) => {
-  const mine = feedbackBy(ctx.me, await pr.activity());
-  const last = mine.map(verdictOf).findLast((v) => v !== undefined);
-  if (!last) return pass("no verdict yet");
-  return last.kind === "APPROVE"
-    ? fail(`approved${last.sha ? ` at ${shortSha(last.sha)}` : ""}`) : pass("changes requested");
-});
+/** The commit date of the head, or of the last commit listed if the head is not among them. */
+function headDate(pr: PullRequest, activity: Activity): string {
+  const head = activity.commits.find((c) => c.oid === pr.head) ?? activity.commits.at(-1);
+  return head?.committedDate ?? "";
+}
 
 /**
- * Since the reviewer's most recent feedback (claim lines aside), the pull request has a
- * newer commit and its author has commented.
+ * Whether a verdict is about the current head: it names the head, or it names no commit
+ * and was given after the head was committed. A verdict on an older head does not cover.
  */
-export const answeredSinceMyFeedback = new Criterion("answered since my feedback", async (
+function coversHead(v: GivenVerdict, pr: PullRequest, activity: Activity): boolean {
+  return v.sha ? sameCommit(v.sha, pr.head) : v.at > headDate(pr, activity);
+}
+
+/**
+ * The reviewer has given a verdict, the head has moved past it and the author has commented
+ * since. The reviewer's other comments and claim lines do not count and do not reset
+ * anything. The head has moved when it is not the commit the verdict names; for a verdict
+ * that names no commit, when a commit is dated after it.
+ */
+export const answeredSinceMyVerdict = new Criterion("answered since my verdict", async (
   pr, ctx,
 ) => {
   const activity = await pr.activity();
-  const last = feedbackBy(ctx.me, activity).at(-1);
-  if (!last) return fail(`no feedback by ${ctx.me}, only claims`);
-  const commits = activity.commits.filter((c) => c.committedDate > last.at);
-  if (commits.length === 0) return fail(`no commit since my feedback of ${last.at}`);
-  const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > last.at);
-  if (!reply) {
-    return fail(`${commits.length} commit(s) but no comment by ${pr.author} since ${last.at}`);
+  const mine = activity.remarks.filter((r) => r.author === ctx.me).map(verdictOf)
+    .findLast((v) => v !== undefined);
+  if (!mine) return fail(`no verdict by ${ctx.me}`);
+  if (mine.sha) {
+    if (sameCommit(mine.sha, pr.head)) {
+      return fail(`my ${mine.kind} is at the current head ${shortSha(pr.head)}`);
+    }
+  } else if (!activity.commits.some((c) => c.committedDate > mine.at)) {
+    return fail(`no commit since my ${mine.kind} of ${mine.at}`);
   }
-  return pass(`${commits.length} commit(s), and ${pr.author} commented at ${reply.at}`);
+  const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > mine.at);
+  if (!reply) {
+    return fail(`new head but no comment by ${pr.author} since my ${mine.kind} of ${mine.at}`);
+  }
+  const from = mine.sha ? ` at ${shortSha(mine.sha)}` : "";
+  return pass(`head moved past my ${mine.kind}${from}, and ${pr.author} commented at ${reply.at}`);
 });
 
 const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\buntil=(\S+)/m;
 const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+)/m;
 
 /**
- * Nobody has given a verdict on the current head, and nobody holds an unexpired claim on
- * it. Otherwise the next move is the author's, or the review is already under way.
+ * Nobody, the reviewer included, has given a verdict that covers the current head, and
+ * nobody holds an unexpired claim on it. Otherwise the pull request is approved and about
+ * to merge, or the next move is the author's, or the review is already under way.
  */
 export const headNotTaken = new Criterion("head not taken", async (pr) => {
-  const { remarks } = await pr.activity();
+  const activity = await pr.activity();
+  const { remarks } = activity;
   for (const r of remarks) {
     const v = verdictOf(r);
-    if (v?.sha && sameCommit(v.sha, pr.head)) {
-      return fail(`${r.author} gave ${v.kind} at the current head ${shortSha(pr.head)}`);
+    if (v && coversHead(v, pr, activity)) {
+      return fail(`${v.by} gave ${v.kind} on the current head ${shortSha(pr.head)}`);
     }
   }
   const released = new Set<string>();
@@ -266,10 +292,9 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
 
 /**
  * The default for picking a pull request to look at again: ready, someone else's, green,
- * with feedback from the reviewer that the author has since answered with a commit and a
- * comment, not approved by the reviewer, and with nobody already on the current head.
+ * with a verdict from the reviewer that the author has since answered with a new head and
+ * a comment, and with nobody already on the current head.
  */
 export const awaitingReReview = allOf(
-  remarkedByMe, notDraft, notMine, checksGreen, notApprovedByMe, answeredSinceMyFeedback,
-  headNotTaken,
+  remarkedByMe, notDraft, notMine, checksGreen, answeredSinceMyVerdict, headNotTaken,
 );
