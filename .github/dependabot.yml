@@ -11,3 +11,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    ignore:
+      # The Node types follow the Node version that CI runs and `engines` requires, so a new
+      # major version is taken by hand, together with those.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
