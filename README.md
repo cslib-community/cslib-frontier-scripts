@@ -5,7 +5,7 @@ Personal tooling for reviewing pull requests in
 
 ## Requirements
 
-- Node 24 or later, which runs the TypeScript files directly. There is no build step and
+- Node 26 or later, which runs the TypeScript files directly. There is no build step and
   there are no runtime dependencies, so the scripts run without `npm install`.
 - The [`gh`](https://cli.github.com) CLI, signed in (`gh auth status`).
 

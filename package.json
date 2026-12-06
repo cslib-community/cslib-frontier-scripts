@@ -4,7 +4,7 @@
   "type": "module",
   "description": "Personal tooling for reviewing cslib-frontier pull requests",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "find-pr": "node find-pr.ts",
@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "prettier": "3.10.2",
     "typescript": "^7.0.2"
   }
