@@ -67,13 +67,32 @@ if (values.help) {
 
 // Cheap criteria first; the ones that may cost a `gh` call per pull request go last.
 const criteria: Criterion[] = [notDraft, notMine];
-if (values.author) criteria.push(authoredBy(...values.author));
-if (!values["allow-stacked"]) criteria.push(targets("main"), descriptionNotStacked);
+
+if (values.author) {
+  criteria.push(authoredBy(...values.author));
+}
+
+if (!values["allow-stacked"]) {
+  criteria.push(targets("main"), descriptionNotStacked);
+}
+
 criteria.push(values["allow-comments"] ? noClaimOrVerdict : noComments);
-if (values["max-additions"]) criteria.push(maxAdditions(Number(values["max-additions"])));
-if (values.title) criteria.push(titleMatches(new RegExp(values.title, "i")));
-if (!values["any-checks"]) criteria.push(checksGreen);
-if (!values["allow-stacked"]) criteria.push(containsNoOpenHead);
+
+if (values["max-additions"]) {
+  criteria.push(maxAdditions(Number(values["max-additions"])));
+}
+
+if (values.title) {
+  criteria.push(titleMatches(new RegExp(values.title, "i")));
+}
+
+if (!values["any-checks"]) {
+  criteria.push(checksGreen);
+}
+
+if (!values["allow-stacked"]) {
+  criteria.push(containsNoOpenHead);
+}
 
 const judged = await judgePullRequests({
   repo: values.repo,

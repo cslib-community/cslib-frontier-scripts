@@ -68,11 +68,23 @@ if (values.help) {
 // Cheap criteria first. The ones after `checksGreen` share one `gh` call for each pull
 // request that gets that far.
 const criteria: Criterion[] = [isOpen, notDraft, notMine];
-if (values.author) criteria.push(authoredBy(...values.author));
-if (values.title) criteria.push(titleMatches(new RegExp(values.title, "i")));
-if (!values["any-checks"]) criteria.push(checksGreen);
+if (values.author) {
+  criteria.push(authoredBy(...values.author));
+}
+
+if (values.title) {
+  criteria.push(titleMatches(new RegExp(values.title, "i")));
+}
+
+if (!values["any-checks"]) {
+  criteria.push(checksGreen);
+}
+
 criteria.push(answeredSinceMyVerdict);
-if (!values["allow-taken"]) criteria.push(headNotTaken);
+
+if (!values["allow-taken"]) {
+  criteria.push(headNotTaken);
+}
 
 if (values.pr !== undefined) {
   const number = Number(values.pr.replace(/^#/, ""));
