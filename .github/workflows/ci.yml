@@ -17,9 +17,9 @@ jobs:
         with:
           node-version: 26
           cache: npm
-      # The scripts have no runtime dependencies. This installs the development tools,
-      # TypeScript and Prettier, at the versions in package-lock.json.
-      - name: Install development tools
+      # This installs octokit, the scripts' one runtime dependency, and the development
+      # tools, TypeScript and Prettier, at the versions in package-lock.json.
+      - name: Install dependencies
         run: npm ci
       - name: Check formatting
         run: npm run format:check

@@ -5,8 +5,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
-  # The development tools in package.json: TypeScript and Prettier. A Prettier update can
-  # change the formatting, so run `npm run format` on its pull request.
+  # The packages in package.json: octokit, which the scripts run on, and the development
+  # tools, TypeScript and Prettier. A Prettier update can change the formatting, so run
+  # `npm run format` on its pull request.
   - package-ecosystem: npm
     directory: /
     schedule:

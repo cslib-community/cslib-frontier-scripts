@@ -5,13 +5,21 @@ Personal tooling for reviewing pull requests in
 
 ## Requirements
 
-- Node 26 or later, which runs the TypeScript files directly. There is no build step and
-  there are no runtime dependencies, so the scripts run without `npm install`.
-- The [`gh`](https://cli.github.com) CLI, signed in (`gh auth status`).
+- Node 26 or later, which runs the TypeScript files directly. There is no build step.
+- `npm ci`, run once in this directory. It installs
+  [`octokit`](https://github.com/octokit/octokit.js), the one runtime dependency, and the
+  development tools, [Prettier](https://prettier.io) and TypeScript. Only `--help` works
+  without it.
+- A GitHub token. The scripts take `GH_TOKEN`, else `GITHUB_TOKEN`, else the token of a
+  signed-in [`gh`](https://cli.github.com) CLI (`gh auth token`). `gh` is optional: with
+  one of the variables set it is never run. The token is read, never stored.
 
-To work on the scripts, run `npm install` once for the development tools,
-[Prettier](https://prettier.io) and TypeScript. Before committing, format with
-`npm run format` and check types with `npm run typecheck`. CI checks both.
+When GitHub cannot be asked (no token, a refused or failed request), a script prints one
+line to standard error and exits with status 2. A 5xx answer is retried first. A rate-limit
+answer is not waited out: it is reported as a failure.
+
+Before committing a change to the scripts, format with `npm run format` and check types
+with `npm run typecheck`. CI checks both.
 
 ## Finding a pull request to review
 
@@ -58,7 +66,7 @@ Some of the criteria need a closer look:
 - **Free at the current head** does not mean untouched. A pull request qualifies when its
   only claim has expired or was released without a verdict, when every verdict is about an
   older head, or when the comments are plain discussion. "How the terms are read" below
-  says what a verdict is and when it covers the head. It costs one `gh` call for each
+  says what a verdict is and when it covers the head. It costs one request for each
   pull request that has comments and passed everything before.
 
 ## Finding a pull request to review again
@@ -89,7 +97,9 @@ node re-review-pr.ts --pr 10095
 
 judges that one pull request by the same criteria and says why. Its exit status is 0 when
 the pull request qualifies and 1 when it does not, which includes a pull request that has
-been merged or closed. With `--json` it prints `number`, `qualifies` and `reason`.
+been merged or closed. It is 2 when GitHub could not be asked, which includes a number
+that is not a pull request: do not read that as "does not qualify". With `--json` it prints
+`number`, `qualifies` and `reason`.
 
 How the terms are read:
 
@@ -105,6 +115,10 @@ How the terms are read:
   commit and was given after the head was committed. An approval of an older head covers
   nothing, whoever gave it: a pull request you approved comes back when the author pushes
   and comments again.
+- **Only the newest 100 comments and the newest 100 reviews** of a pull request are read.
+  When a pull request has more and the answer rests on not finding something (no verdict by
+  you, no verdict or live claim at the head), the reason ends with "(only the newest 100
+  comments and reviews read)": an older verdict or claim may have been missed.
 
 ## Using the library
 
@@ -126,7 +140,9 @@ console.log(pr?.number, pr?.title);
   pull request by number.
 - `lib/pr.ts`: the `PullRequest` class, `fetchOpenPullRequests` and `fetchPullRequest`.
 - `lib/report.ts`: prints matches and rejections for the scripts.
-- `lib/gh.ts`: the wrapper around `gh`.
+- `lib/github.ts`: the Octokit client, token resolution and failure reporting
+  (`createGitHub`, `fetchLogin`, `exitWithFailure`). The functions in `lib/find.ts` build a
+  client themselves; pass your own as `github` in their options to reuse one.
 
 A new criterion is a name and a function that returns a verdict:
 
@@ -140,5 +156,5 @@ const touchesFewFiles = new Criterion("few files", (pr) => ({
 ```
 
 `allOf` stops at the first failure, so put cheap criteria first. A criterion that calls
-`pr.checks()`, `pr.commits()` or `pr.activity()` costs one `gh` call for each
+`pr.checks()`, `pr.commits()` or `pr.activity()` costs one request for each
 pull request it is asked about.
