@@ -17,5 +17,8 @@
     "@types/node": "^26.6.11",
     "prettier": "3.10.2",
     "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "octokit": "^5.0.7"
   }
 }
