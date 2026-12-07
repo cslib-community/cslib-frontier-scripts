@@ -14,6 +14,11 @@ export interface FindOptions {
   me?: string;
   /** Defaults to `oldest`: the pull request that has waited longest comes first. */
   order?: Order;
+  /**
+   * Put pull requests without any comment or review ahead of the others; `order` applies
+   * within each group.
+   */
+  untouchedFirst?: boolean;
   /** Stop after this many matches. */
   limit?: number;
 }
@@ -40,7 +45,10 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
   const criterion = options.criterion ?? reviewable;
   const [me, open] = await Promise.all([options.me ?? currentLogin(), fetchOpenPullRequests(repo)]);
   const ctx: Context = { repo, me, open };
-  const sorted = [...open].sort(compare[options.order ?? "oldest"]);
+  const byOrder = compare[options.order ?? "oldest"];
+  const tier = (pr: PullRequest) =>
+    options.untouchedFirst && pr.commentCount + pr.reviewCount > 0 ? 1 : 0;
+  const sorted = [...open].sort((a, b) => tier(a) - tier(b) || byOrder(a, b));
   const judged: Judged[] = [];
   let passed = 0;
   // Judge a batch at a time, concurrently, so that criteria that call `gh` do not wait on
