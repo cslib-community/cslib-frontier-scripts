@@ -2,6 +2,20 @@
 // request the rejected pull requests with the reason on standard error.
 
 import type { Judged } from "./find.ts";
+import type { PullRequest } from "./pr.ts";
+
+/**
+ * A warning for a match with more than 100 comments or more than 100 reviews: only the
+ * newest 100 of each are read, so an older verdict or claim may have been missed. A match
+ * has no reason to carry the note that a rejection's reason ends with. Reads the counts
+ * from the list, so it costs no request.
+ */
+export function windowWarning(pr: PullRequest): string | undefined {
+  return pr.commentCount > 100 || pr.reviewCount > 100
+    ? `#${pr.number} has ${pr.commentCount} comments and ${pr.reviewCount} reviews: ` +
+        "only the newest 100 of each were read, so an older verdict or claim may have been missed"
+    : undefined;
+}
 
 export interface ReportOptions {
   json?: boolean;
@@ -29,6 +43,11 @@ export function report(judged: Judged[], options: ReportOptions = {}): void {
       console.log(`#${pr.number}\t${pr.author}\t${size}\t${pr.title}`);
     }
     if (matches.length === 0) console.log("No pull request meets the criteria.");
+  }
+
+  for (const pr of matches) {
+    const warning = windowWarning(pr);
+    if (warning) console.error(warning);
   }
 
   if (options.explain) {
