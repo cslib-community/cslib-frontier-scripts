@@ -24,11 +24,15 @@ lists the open pull requests that are
 - not drafts,
 - not yours,
 - targeting `main`,
-- without any comment or review (so nobody has claimed them),
-- not stacked on another open pull request, and
-- green: every check finished without failing.
+- not stacked on another open pull request,
+- green: every check finished without failing,
+- not ones you gave a verdict on (those are for `re-review-pr.ts`, below), and
+- free at the current head: nobody has a verdict that covers it, and nobody holds an
+  unexpired claim on it.
 
-They are printed oldest first, as `#number`, author, size and title.
+They are printed as `#number`, author, size and title. The pull requests without any
+comment or review come first, and after them the ones that have been commented on,
+claimed or reviewed but whose current head is free. Each group is printed oldest first.
 
 ```
 node find-pr.ts --first                      # just the one that has waited longest
@@ -36,19 +40,26 @@ node find-pr.ts --first --json               # the same, as JSON
 node find-pr.ts --order smallest --limit 5   # the five smallest
 node find-pr.ts --author schoppmp --max-additions 1500
 node find-pr.ts --title 'Crypto/LWE'
+node find-pr.ts --untouched                  # only those without any comment or review
 node find-pr.ts --explain                    # also say why each other one was rejected
 node find-pr.ts --help
 ```
 
-`--allow-comments`, `--allow-stacked` and `--any-checks` relax the corresponding criterion.
+`--allow-stacked` and `--any-checks` relax the corresponding criterion. `--untouched`
+tightens the last two into one: no comment and no review at all.
 
-Two of the criteria are stricter than they sound:
+Some of the criteria need a closer look:
 
 - **Not stacked** is three tests. A pull request can target `main` and still be stacked, so
   the finder also rejects a description that says "stacked on", "merge that first" or
   "depends on #N", and a branch that contains the head commit of another open pull request.
 - **Green** requires that checks exist. A head with no checks at all, such as a workflow
   waiting for approval, is rejected.
+- **Free at the current head** does not mean untouched. A pull request qualifies when its
+  only claim has expired or was released without a verdict, when every verdict is about an
+  older head, or when the comments are plain discussion. "How the terms are read" below
+  says what a verdict is and when it covers the head. It costs one `gh` call for each
+  pull request that has comments and passed everything before.
 
 ## Finding a pull request to review again
 
@@ -129,5 +140,5 @@ const touchesFewFiles = new Criterion("few files", (pr) => ({
 ```
 
 `allOf` stops at the first failure, so put cheap criteria first. A criterion that calls
-`pr.remarks()`, `pr.checks()`, `pr.commits()` or `pr.activity()` costs one `gh` call for each
+`pr.checks()`, `pr.commits()` or `pr.activity()` costs one `gh` call for each
 pull request it is asked about.

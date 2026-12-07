@@ -1,7 +1,7 @@
 // Criteria for choosing a pull request. A criterion looks at one pull request and returns a
 // verdict with a reason. Criteria combine with `and`, `or` and `not`, or with `allOf` and
 // `anyOf`. `allOf` stops at the first failure, so list the cheap criteria first: the ones
-// that need an extra `gh` call per pull request (comment bodies, commits) then run only on
+// that need an extra `gh` call per pull request (comments, commits) then run only on
 // the few pull requests that are still candidates.
 
 import {
@@ -116,21 +116,13 @@ export function targets(base = "main"): Criterion {
   );
 }
 
-/** No issue comment and no review: nobody has claimed it or said anything about it. */
+/**
+ * No issue comment and no review: nobody has claimed it or said anything about it. Stricter
+ * than `headNotTaken`, which asks only that nobody is on the current head.
+ */
 export const noComments = new Criterion("no comments", (pr) => {
   const n = pr.commentCount + pr.reviewCount;
   return n === 0 ? pass("untouched") : fail(`${n} comment(s) or review(s)`);
-});
-
-const REVIEW_LINE = /^\s*(\*\*)?(CLAIM|CLAIM-RELEASED|APPROVE|REQUEST_CHANGES)\b/m;
-
-/**
- * No claim or verdict line, though other comments are allowed. Weaker than `noComments`, and
- * it costs a `gh` call for each pull request that has comments.
- */
-export const noClaimOrVerdict = new Criterion("no claim or verdict", async (pr) => {
-  const hit = (await pr.remarks()).find((body) => REVIEW_LINE.test(body));
-  return hit ? fail(`has "${hit.split("\n")[0].slice(0, 60)}"`) : pass("no review lines");
 });
 
 const STACK_PHRASE = /stacked on|merge (that|those|it|them) first|depends on #\d+/i;

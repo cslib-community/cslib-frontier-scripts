@@ -9,11 +9,12 @@ import {
   containsNoOpenHead,
   type Criterion,
   descriptionNotStacked,
+  headNotTaken,
   maxAdditions,
-  noClaimOrVerdict,
   noComments,
   notDraft,
   notMine,
+  noVerdictByMe,
   targets,
   titleMatches,
 } from "./lib/criteria.ts";
@@ -23,18 +24,20 @@ import { report } from "./lib/report.ts";
 
 const HELP = `Usage: node find-pr.ts [options]
 
-Lists open pull requests that are ready, not yours, target main, have no comments,
-are not stacked on another open pull request, and have green checks.
+Lists open pull requests that are ready, not yours, target main, are not stacked on
+another open pull request, have green checks, and whose current head is free: nobody
+has a verdict that covers it or an unexpired claim on it. Pull requests you gave a
+verdict on are left to re-review-pr.ts. Those without any comment or review come first.
 
   --repo OWNER/NAME     repository (default ${DEFAULT_REPO})
   --me LOGIN            your login (default: the account gh is signed in as)
   --first               print only the first match
   --limit N             stop after N matches
-  --order ORDER         oldest (default), newest, smallest or largest
+  --order ORDER         oldest (default), newest, smallest or largest, within each group
   --author LOGIN        only this author; repeat for several
   --max-additions N     at most N added lines
   --title REGEX         title must match (case-insensitive)
-  --allow-comments      allow comments, as long as none is a claim or a verdict
+  --untouched           only pull requests without any comment or review
   --allow-stacked       do not reject stacked pull requests
   --any-checks          do not require green checks
   --explain             also print the rejected pull requests, with the reason
@@ -51,7 +54,7 @@ const { values } = parseArgs({
     author: { type: "string", multiple: true },
     "max-additions": { type: "string" },
     title: { type: "string" },
-    "allow-comments": { type: "boolean" },
+    untouched: { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
     explain: { type: "boolean" },
@@ -65,7 +68,8 @@ if (values.help) {
   process.exit(0);
 }
 
-// Cheap criteria first; the ones that may cost a `gh` call per pull request go last.
+// Cheap criteria first; the ones that may cost a `gh` call per pull request go last. The
+// two that read the comments cost nothing for a pull request that has none.
 const criteria: Criterion[] = [notDraft, notMine];
 
 if (values.author) {
@@ -76,7 +80,9 @@ if (!values["allow-stacked"]) {
   criteria.push(targets("main"), descriptionNotStacked);
 }
 
-criteria.push(values["allow-comments"] ? noClaimOrVerdict : noComments);
+if (values.untouched) {
+  criteria.push(noComments);
+}
 
 if (values["max-additions"]) {
   criteria.push(maxAdditions(Number(values["max-additions"])));
@@ -90,6 +96,10 @@ if (!values["any-checks"]) {
   criteria.push(checksGreen);
 }
 
+if (!values.untouched) {
+  criteria.push(noVerdictByMe, headNotTaken);
+}
+
 if (!values["allow-stacked"]) {
   criteria.push(containsNoOpenHead);
 }
@@ -99,6 +109,7 @@ const judged = await judgePullRequests({
   me: values.me,
   criterion: allOf(...criteria),
   order: values.order as Order | undefined,
+  untouchedFirst: true,
   limit: values.first ? 1 : values.limit ? Number(values.limit) : undefined,
 });
 
