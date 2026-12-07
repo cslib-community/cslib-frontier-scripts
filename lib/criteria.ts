@@ -240,6 +240,14 @@ function coversHead(v: GivenVerdict, pr: PullRequest, activity: Activity): boole
 }
 
 /**
+ * A note for a reason that rests on not finding something among the comments and reviews,
+ * when only the newest 100 of each were read. Empty when all of them were.
+ */
+function windowNote(activity: Activity): string {
+  return activity.truncated ? " (only the newest 100 comments and reviews read)" : "";
+}
+
+/**
  * Whether the reviewer's latest verdict is due for a second look: the head has moved past
  * it and the author has commented since. The reviewer's other comments and claim lines do
  * not count and do not reset anything. The head has moved when it is not the commit the
@@ -271,7 +279,10 @@ async function secondLook(pr: PullRequest, ctx: Context): Promise<Verdict | unde
 /** The reviewer has given a verdict and a second look is due: see `secondLook`. */
 export const answeredSinceMyVerdict = new Criterion(
   "answered since my verdict",
-  async (pr, ctx) => (await secondLook(pr, ctx)) ?? fail(`no verdict by ${ctx.me}`),
+  async (pr, ctx) =>
+    (await secondLook(pr, ctx)) ??
+    // Cached by `secondLook`, so this costs no request.
+    fail(`no verdict by ${ctx.me}${windowNote(await pr.activity())}`),
 );
 
 const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\buntil=(\S+)/m;
@@ -286,7 +297,8 @@ const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=
 export const noVerdictByMe = new Criterion("no verdict by me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
   const second = await secondLook(pr, ctx);
-  if (!second) return pass(`no verdict by ${ctx.me}`);
+  // The activity is cached by `secondLook`, so this costs no request.
+  if (!second) return pass(`no verdict by ${ctx.me}${windowNote(await pr.activity())}`);
   return fail(second.pass ? `${second.reason}: use re-review-pr.ts` : second.reason);
 });
 
@@ -315,7 +327,7 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
     if (!m || !sameCommit(m[1], pr.head) || released.has(m[2])) continue;
     if (Date.parse(m[3]) > Date.now()) return fail(`${r.author} holds a claim until ${m[3]}`);
   }
-  return pass(`no verdict or live claim at ${shortSha(pr.head)}`);
+  return pass(`no verdict or live claim at ${shortSha(pr.head)}${windowNote(activity)}`);
 });
 
 /**
