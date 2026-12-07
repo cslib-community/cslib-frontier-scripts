@@ -240,36 +240,38 @@ function coversHead(v: GivenVerdict, pr: PullRequest, activity: Activity): boole
 }
 
 /**
- * The reviewer has given a verdict, the head has moved past it and the author has commented
- * since. The reviewer's other comments and claim lines do not count and do not reset
- * anything. The head has moved when it is not the commit the verdict names; for a verdict
- * that names no commit, when a commit is dated after it.
+ * Whether the reviewer's latest verdict is due for a second look: the head has moved past
+ * it and the author has commented since. The reviewer's other comments and claim lines do
+ * not count and do not reset anything. The head has moved when it is not the commit the
+ * verdict names; for a verdict that names no commit, when a commit is dated after it.
+ * Returns `undefined` when the reviewer has given no verdict.
  */
+async function secondLook(pr: PullRequest, ctx: Context): Promise<Verdict | undefined> {
+  const activity = await pr.activity();
+  const mine = activity.remarks
+    .filter((r) => r.author === ctx.me)
+    .map(verdictOf)
+    .findLast((v) => v !== undefined);
+  if (!mine) return undefined;
+  if (mine.sha) {
+    if (sameCommit(mine.sha, pr.head)) {
+      return fail(`my ${mine.kind} is at the current head ${shortSha(pr.head)}`);
+    }
+  } else if (!activity.commits.some((c) => c.committedDate > mine.at)) {
+    return fail(`no commit since my ${mine.kind} of ${mine.at}`);
+  }
+  const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > mine.at);
+  if (!reply) {
+    return fail(`new head but no comment by ${pr.author} since my ${mine.kind} of ${mine.at}`);
+  }
+  const from = mine.sha ? ` at ${shortSha(mine.sha)}` : "";
+  return pass(`head moved past my ${mine.kind}${from}, and ${pr.author} commented at ${reply.at}`);
+}
+
+/** The reviewer has given a verdict and a second look is due: see `secondLook`. */
 export const answeredSinceMyVerdict = new Criterion(
   "answered since my verdict",
-  async (pr, ctx) => {
-    const activity = await pr.activity();
-    const mine = activity.remarks
-      .filter((r) => r.author === ctx.me)
-      .map(verdictOf)
-      .findLast((v) => v !== undefined);
-    if (!mine) return fail(`no verdict by ${ctx.me}`);
-    if (mine.sha) {
-      if (sameCommit(mine.sha, pr.head)) {
-        return fail(`my ${mine.kind} is at the current head ${shortSha(pr.head)}`);
-      }
-    } else if (!activity.commits.some((c) => c.committedDate > mine.at)) {
-      return fail(`no commit since my ${mine.kind} of ${mine.at}`);
-    }
-    const reply = activity.remarks.findLast((r) => r.author === pr.author && r.at > mine.at);
-    if (!reply) {
-      return fail(`new head but no comment by ${pr.author} since my ${mine.kind} of ${mine.at}`);
-    }
-    const from = mine.sha ? ` at ${shortSha(mine.sha)}` : "";
-    return pass(
-      `head moved past my ${mine.kind}${from}, and ${pr.author} commented at ${reply.at}`,
-    );
-  },
+  async (pr, ctx) => (await secondLook(pr, ctx)) ?? fail(`no verdict by ${ctx.me}`),
 );
 
 const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\buntil=(\S+)/m;
@@ -277,17 +279,15 @@ const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=
 
 /**
  * The reviewer has given no verdict on the pull request, on any head. Once there is one, the
- * pull request belongs to `re-review-pr.ts`, which waits for the author's answer.
+ * pull request belongs to `re-review-pr.ts`, and the reason says where it stands: the
+ * verdict is on the current head, there is no new commit, the author has not answered, or a
+ * second look is due. Only the last case names `re-review-pr.ts`, which rejects the others.
  */
 export const noVerdictByMe = new Criterion("no verdict by me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
-  const mine = (await pr.activity()).remarks
-    .filter((r) => r.author === ctx.me)
-    .map(verdictOf)
-    .findLast((v) => v !== undefined);
-  return mine
-    ? fail(`my ${mine.kind} of ${mine.at}: use re-review-pr.ts`)
-    : pass(`no verdict by ${ctx.me}`);
+  const second = await secondLook(pr, ctx);
+  if (!second) return pass(`no verdict by ${ctx.me}`);
+  return fail(second.pass ? `${second.reason}: use re-review-pr.ts` : second.reason);
 });
 
 /**
