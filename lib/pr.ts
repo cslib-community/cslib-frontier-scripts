@@ -4,7 +4,7 @@
 // every open pull request makes GitHub answer 502. The details (comments and reviews,
 // individual checks, commits) are fetched per pull request, on first use.
 
-import { gh, ghJson } from "./gh.ts";
+import type { GitHub } from "./github.ts";
 
 export const DEFAULT_REPO = "cslib-community/cslib-frontier";
 
@@ -17,9 +17,9 @@ const NODE_FIELDS = `
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
 
 const LIST_QUERY = `
-query($owner: String!, $name: String!, $endCursor: String) {
+query($owner: String!, $name: String!, $cursor: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 50, after: $endCursor,
+    pullRequests(states: OPEN, first: 50, after: $cursor,
                  orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {${NODE_FIELDS}
@@ -32,6 +32,55 @@ const ONE_QUERY = `
 query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {${NODE_FIELDS}
+    }
+  }
+}`;
+
+// The newest 100 comments, reviews and commits of one pull request. `hasPreviousPage` says
+// whether older comments or reviews were left out.
+const ACTIVITY_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      comments(last: 100) {
+        pageInfo { hasPreviousPage }
+        nodes { author { login } createdAt body }
+      }
+      reviews(last: 100) {
+        pageInfo { hasPreviousPage }
+        nodes { author { login } submittedAt body state commit { oid } }
+      }
+      commits(last: 100) { nodes { commit { oid committedDate } } }
+    }
+  }
+}`;
+
+const COMMITS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      commits(first: 100, after: $cursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { commit { oid } }
+      }
+    }
+  }
+}`;
+
+const CHECKS_QUERY = `
+query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      statusCheckRollup {
+        contexts(first: 100, after: $cursor) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            __typename
+            ... on CheckRun { name status conclusion }
+            ... on StatusContext { context state }
+          }
+        }
+      }
     }
   }
 }`;
@@ -62,11 +111,11 @@ interface ListNode {
 /** One entry of `statusCheckRollup`: a check run or a commit status. */
 export interface Check {
   __typename: string;
-  name?: string;
-  context?: string;
-  status?: string;
-  conclusion?: string;
-  state?: string;
+  name?: string | null;
+  context?: string | null;
+  status?: string | null;
+  conclusion?: string | null;
+  state?: string | null;
 }
 
 /** An issue comment or a submitted review. */
@@ -90,22 +139,42 @@ export interface Commit {
 export interface Activity {
   /** Issue comments and reviews, oldest first. */
   remarks: Remark[];
+  /** The newest 100 commits, oldest first. */
   commits: Commit[];
+  /**
+   * Whether the pull request has more than 100 comments or more than 100 reviews, so that
+   * `remarks` holds only the newest 100 of each.
+   */
+  truncated: boolean;
 }
 
 interface ActivityView {
-  comments: { author: { login: string } | null; createdAt: string; body: string }[];
+  comments: {
+    pageInfo: { hasPreviousPage: boolean };
+    nodes: { author: { login: string } | null; createdAt: string; body: string }[];
+  };
   reviews: {
-    author: { login: string } | null;
-    submittedAt: string;
-    body: string;
-    state: string;
-    commit: { oid: string } | null;
-  }[];
-  commits: Commit[];
+    pageInfo: { hasPreviousPage: boolean };
+    nodes: {
+      author: { login: string } | null;
+      /** Null for a review that is not submitted yet: the reviewer's own pending one. */
+      submittedAt: string | null;
+      body: string;
+      state: string;
+      commit: { oid: string } | null;
+    }[];
+  };
+  commits: { nodes: { commit: Commit }[] };
+}
+
+/** What a query for one pull request answers with. */
+interface One<T> {
+  repository: { pullRequest: T };
 }
 
 export class PullRequest {
+  /** The client the details are fetched with. */
+  readonly github: GitHub;
   readonly repo: string;
   readonly number: number;
   readonly title: string;
@@ -137,7 +206,8 @@ export class PullRequest {
   private commitsPromise: Promise<string[]> | undefined;
   private activityPromise: Promise<Activity> | undefined;
 
-  constructor(repo: string, n: ListNode) {
+  constructor(github: GitHub, repo: string, n: ListNode) {
+    this.github = github;
     this.repo = repo;
     this.number = n.number;
     this.title = n.title;
@@ -159,112 +229,115 @@ export class PullRequest {
     this.checkState = n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null;
   }
 
-  private view<T>(fields: string): Promise<T> {
-    return ghJson<T>(["pr", "view", String(this.number), "--repo", this.repo, "--json", fields]);
+  private variables() {
+    const [owner, name] = this.repo.split("/");
+    return { owner, name, number: this.number };
   }
 
   /** The individual checks on the head commit. Fetched once, on first use. */
   checks(): Promise<Check[]> {
-    this.checksPromise ??= this.view<{ statusCheckRollup: Check[] }>("statusCheckRollup").then(
-      (r) => r.statusCheckRollup ?? [],
-    );
+    // Without a rollup the answer has no page information, which the paginator needs.
+    this.checksPromise ??=
+      this.checkState === null
+        ? Promise.resolve([])
+        : this.github.graphql
+            .paginate<One<{ statusCheckRollup: { contexts: { nodes: Check[] } } | null }>>(
+              CHECKS_QUERY,
+              this.variables(),
+            )
+            .then((r) => r.repository.pullRequest.statusCheckRollup?.contexts.nodes ?? []);
     return this.checksPromise;
   }
 
   /** The SHAs of the commits the pull request adds to its base. Fetched once, on first use. */
   commits(): Promise<string[]> {
-    this.commitsPromise ??= this.view<{ commits: { oid: string }[] }>("commits").then((r) =>
-      r.commits.map((c) => c.oid),
-    );
+    this.commitsPromise ??= this.github.graphql
+      .paginate<One<{ commits: { nodes: { commit: { oid: string } }[] } }>>(
+        COMMITS_QUERY,
+        this.variables(),
+      )
+      .then((r) => r.repository.pullRequest.commits.nodes.map((n) => n.commit.oid));
     return this.commitsPromise;
   }
 
-  /** Comments and reviews with author and time, and commits with dates. Fetched once. */
+  /**
+   * Comments and reviews with author and time, and commits with dates: the newest 100 of
+   * each, in one request. Fetched once.
+   */
   activity(): Promise<Activity> {
-    this.activityPromise ??= this.view<ActivityView>("comments,reviews,commits").then((r) => ({
-      remarks: [
-        ...r.comments.map((c) => ({
-          author: c.author?.login ?? "ghost",
-          at: c.createdAt,
-          body: c.body ?? "",
-          state: null,
-          commit: null,
+    this.activityPromise ??= this.github
+      .graphql<One<ActivityView>>(ACTIVITY_QUERY, this.variables())
+      .then(({ repository: { pullRequest: r } }) => ({
+        remarks: [
+          ...r.comments.nodes.map((c) => ({
+            author: c.author?.login ?? "ghost",
+            at: c.createdAt,
+            body: c.body ?? "",
+            state: null,
+            commit: null,
+          })),
+          // A review without a submission time is the reviewer's own pending one: skip it.
+          ...r.reviews.nodes.flatMap((v) =>
+            v.submittedAt === null
+              ? []
+              : [
+                  {
+                    author: v.author?.login ?? "ghost",
+                    at: v.submittedAt,
+                    body: v.body ?? "",
+                    state: v.state,
+                    commit: v.commit?.oid ?? null,
+                  },
+                ],
+          ),
+        ].sort((a, b) => a.at.localeCompare(b.at)),
+        commits: r.commits.nodes.map((n) => ({
+          oid: n.commit.oid,
+          committedDate: n.commit.committedDate,
         })),
-        ...r.reviews.map((v) => ({
-          author: v.author?.login ?? "ghost",
-          at: v.submittedAt,
-          body: v.body ?? "",
-          state: v.state,
-          commit: v.commit?.oid ?? null,
-        })),
-      ].sort((a, b) => a.at.localeCompare(b.at)),
-      commits: r.commits.map((c) => ({ oid: c.oid, committedDate: c.committedDate })),
-    }));
+        truncated: r.comments.pageInfo.hasPreviousPage || r.reviews.pageInfo.hasPreviousPage,
+      }));
     return this.activityPromise;
   }
 }
 
 /** Every open pull request of `repo`, drafts included, oldest first. */
-export async function fetchOpenPullRequests(repo = DEFAULT_REPO): Promise<PullRequest[]> {
+export async function fetchOpenPullRequests(
+  github: GitHub,
+  repo = DEFAULT_REPO,
+): Promise<PullRequest[]> {
   const [owner, name] = repo.split("/");
-  // With --paginate and --slurp, gh prints one JSON array holding every page's response.
-  const pages = JSON.parse(
-    await gh([
-      "api",
-      "graphql",
-      "--paginate",
-      "--slurp",
-      "-f",
-      `query=${LIST_QUERY}`,
-      "-f",
-      `owner=${owner}`,
-      "-f",
-      `name=${name}`,
-    ]),
-  ) as { data: { repository: { pullRequests: { nodes: ListNode[] } } } }[];
-  return pages
-    .flatMap((p) => p.data.repository.pullRequests.nodes)
-    .map((n) => new PullRequest(repo, n));
+  const all = await github.graphql.paginate<{
+    repository: { pullRequests: { nodes: ListNode[] } };
+  }>(LIST_QUERY, { owner, name });
+  return all.repository.pullRequests.nodes.map((n) => new PullRequest(github, repo, n));
 }
 
 /** One pull request of `repo`, whatever its state. */
-export async function fetchPullRequest(repo: string, number: number): Promise<PullRequest> {
+export async function fetchPullRequest(
+  github: GitHub,
+  repo: string,
+  number: number,
+): Promise<PullRequest> {
   const [owner, name] = repo.split("/");
-  const response = await ghJson<{ data: { repository: { pullRequest: ListNode } } }>([
-    "api",
-    "graphql",
-    "-f",
-    `query=${ONE_QUERY}`,
-    "-f",
-    `owner=${owner}`,
-    "-f",
-    `name=${name}`,
-    "-F",
-    `number=${number}`,
-  ]);
-  return new PullRequest(repo, response.data.repository.pullRequest);
+  const response = await github.graphql<One<ListNode>>(ONE_QUERY, { owner, name, number });
+  return new PullRequest(github, repo, response.repository.pullRequest);
 }
 
 /**
  * The numbers of the open pull requests of `repo` that `login` has commented on or reviewed.
- * Two searches, so that a criterion can tell without a call for each pull request.
+ * Two searches, so that a criterion can tell without a request for each pull request.
  */
-export async function fetchRemarkedNumbers(repo: string, login: string): Promise<Set<number>> {
-  const search = (flag: string) =>
-    ghJson<{ number: number }[]>([
-      "search",
-      "prs",
-      "--repo",
-      repo,
-      "--state",
-      "open",
-      flag,
-      login,
-      "--json",
-      "number",
-      "--limit",
-      "1000",
-    ]);
-  const found = await Promise.all([search("--commenter"), search("--reviewed-by")]);
+export async function fetchRemarkedNumbers(
+  github: GitHub,
+  repo: string,
+  login: string,
+): Promise<Set<number>> {
+  const search = (qualifier: string) =>
+    github.paginate(github.rest.search.issuesAndPullRequests, {
+      q: `repo:${repo} is:pr is:open ${qualifier}:${login}`,
+      per_page: 100,
+    });
+  const found = await Promise.all([search("commenter"), search("reviewed-by")]);
   return new Set(found.flat().map((f) => f.number));
 }

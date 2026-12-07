@@ -1,7 +1,7 @@
 // Criteria for choosing a pull request. A criterion looks at one pull request and returns a
 // verdict with a reason. Criteria combine with `and`, `or` and `not`, or with `allOf` and
 // `anyOf`. `allOf` stops at the first failure, so list the cheap criteria first: the ones
-// that need an extra `gh` call per pull request (comments, commits) then run only on
+// that need an extra request per pull request (comments, commits) then run only on
 // the few pull requests that are still candidates.
 
 import {
@@ -88,7 +88,7 @@ export function not(c: Criterion): Criterion {
   });
 }
 
-// Cheap criteria: they read only what `gh pr list` returned.
+// Cheap criteria: they read only what the list query returned.
 
 /** Still open. Only a pull request fetched by number can be anything else. */
 export const isOpen = new Criterion("still open", (pr) =>
@@ -164,7 +164,7 @@ export const checksGreen = new Criterion("checks green", async (pr) => {
 
 const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
-// Expensive criteria: one extra `gh` call per pull request they are asked about.
+// Expensive criteria: one extra request per pull request they are asked about.
 
 /** The branch does not contain the head of another open pull request. */
 export const containsNoOpenHead = new Criterion("contains no other open head", async (pr, ctx) => {
@@ -178,7 +178,7 @@ export const notStacked = allOf(targets("main"), descriptionNotStacked, contains
 
 // Criteria for a second look: pull requests the reviewer gave a verdict on, where the head
 // has since moved and the author has replied. `remarkedByMe` costs two searches in all; the
-// others share one `gh` call for each pull request they are asked about.
+// others share one request for each pull request they are asked about.
 
 const remarked = new Map<string, Promise<Set<number>>>();
 
@@ -186,7 +186,7 @@ const remarked = new Map<string, Promise<Set<number>>>();
 export const remarkedByMe = new Criterion("remarked by me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
   const key = `${ctx.repo} ${ctx.me}`;
-  if (!remarked.has(key)) remarked.set(key, fetchRemarkedNumbers(ctx.repo, ctx.me));
+  if (!remarked.has(key)) remarked.set(key, fetchRemarkedNumbers(pr.github, ctx.repo, ctx.me));
   return (await remarked.get(key)!).has(pr.number)
     ? pass(`${ctx.me} has commented`)
     : fail(`no comment or review by ${ctx.me}`);
@@ -321,7 +321,7 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
 /**
  * The default for picking a pull request to review: ready, someone else's, unstacked and
  * green, not one the reviewer already gave a verdict on, and with nobody on the current
- * head. Ordered cheapest first: the last three may each cost a `gh` call, though the two
+ * head. Ordered cheapest first: the last three may each cost a request, though the two
  * before `containsNoOpenHead` cost none for a pull request without comments or reviews.
  */
 export const reviewable = allOf(

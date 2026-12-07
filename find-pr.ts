@@ -19,6 +19,7 @@ import {
   titleMatches,
 } from "./lib/criteria.ts";
 import { judgePullRequests, type Order } from "./lib/find.ts";
+import { exitWithFailure } from "./lib/github.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
 import { report } from "./lib/report.ts";
 
@@ -30,7 +31,7 @@ has a verdict that covers it or an unexpired claim on it. Pull requests you gave
 verdict on are left to re-review-pr.ts. Those without any comment or review come first.
 
   --repo OWNER/NAME     repository (default ${DEFAULT_REPO})
-  --me LOGIN            your login (default: the account gh is signed in as)
+  --me LOGIN            your login (default: the account the token belongs to)
   --first               print only the first match
   --limit N             stop after N matches
   --order ORDER         oldest (default), newest, smallest or largest, within each group
@@ -68,7 +69,7 @@ if (values.help) {
   process.exit(0);
 }
 
-// Cheap criteria first; the ones that may cost a `gh` call per pull request go last. The
+// Cheap criteria first; the ones that may cost a request per pull request go last. The
 // two that read the comments cost nothing for a pull request that has none.
 const criteria: Criterion[] = [notDraft, notMine];
 
@@ -111,6 +112,6 @@ const judged = await judgePullRequests({
   order: values.order as Order | undefined,
   untouchedFirst: true,
   limit: values.first ? 1 : values.limit ? Number(values.limit) : undefined,
-});
+}).catch(exitWithFailure);
 
 report(judged, { json: values.json, explain: values.explain });
