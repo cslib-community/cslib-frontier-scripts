@@ -1,8 +1,8 @@
 // Pull requests as GitHub reports them. The cheap fields come from one paginated GraphQL
 // query for the whole repository: it asks for comment and review counts and the overall
 // check state, not for the comments or checks themselves, because asking for those across
-// every open pull request makes GitHub answer 502. The details (comment bodies, individual
-// checks, commits) are fetched per pull request, on first use.
+// every open pull request makes GitHub answer 502. The details (comments and reviews,
+// individual checks, commits) are fetched per pull request, on first use.
 
 import { gh, ghJson } from "./gh.ts";
 
@@ -133,7 +133,6 @@ export class PullRequest {
    */
   readonly checkState: string | null;
 
-  private remarksPromise: Promise<string[]> | undefined;
   private checksPromise: Promise<Check[]> | undefined;
   private commitsPromise: Promise<string[]> | undefined;
   private activityPromise: Promise<Activity> | undefined;
@@ -162,16 +161,6 @@ export class PullRequest {
 
   private view<T>(fields: string): Promise<T> {
     return ghJson<T>(["pr", "view", String(this.number), "--repo", this.repo, "--json", fields]);
-  }
-
-  /** Bodies of every issue comment and review. Fetched once, on first use. */
-  remarks(): Promise<string[]> {
-    if (this.commentCount + this.reviewCount === 0) return Promise.resolve([]);
-    this.remarksPromise ??= this.view<{
-      comments: { body: string }[];
-      reviews: { body: string }[];
-    }>("comments,reviews").then((r) => [...r.comments, ...r.reviews].map((x) => x.body ?? ""));
-    return this.remarksPromise;
   }
 
   /** The individual checks on the head commit. Fetched once, on first use. */
