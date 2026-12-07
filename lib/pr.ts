@@ -245,7 +245,14 @@ export class PullRequest {
               CHECKS_QUERY,
               this.variables(),
             )
-            .then((r) => r.repository.pullRequest.statusCheckRollup?.contexts.nodes ?? []);
+            .then(
+              (r) => r.repository.pullRequest.statusCheckRollup?.contexts.nodes ?? [],
+              // The head moved since the list was fetched and the new one has no rollup yet.
+              (error: unknown) => {
+                if ((error as { name?: unknown }).name === "MissingPageInfo") return [];
+                throw error;
+              },
+            );
     return this.checksPromise;
   }
 

@@ -18,7 +18,7 @@ import {
 import { judgePullRequest, judgePullRequests, type Order } from "./lib/find.ts";
 import { exitWithFailure } from "./lib/github.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
-import { report } from "./lib/report.ts";
+import { report, windowWarning } from "./lib/report.ts";
 
 const HELP = `Usage: node re-review-pr.ts [options]
 
@@ -109,6 +109,8 @@ if (values.pr !== undefined) {
         : `#${pr.number} does not qualify: ${verdict.reason}`,
     );
   }
+  const warning = verdict.pass && windowWarning(pr);
+  if (warning) console.error(warning);
   process.exit(verdict.pass ? 0 : 1);
 }
 

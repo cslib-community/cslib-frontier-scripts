@@ -117,8 +117,10 @@ How the terms are read:
   and comments again.
 - **Only the newest 100 comments and the newest 100 reviews** of a pull request are read.
   When a pull request has more and the answer rests on not finding something (no verdict by
-  you, no verdict or live claim at the head), the reason ends with "(only the newest 100
-  comments and reviews read)": an older verdict or claim may have been missed.
+  you, no verdict or live claim at the head), an older verdict or claim may have been
+  missed. A rejection's reason then ends with "(only the newest 100 comments and reviews
+  read)", and a match is followed by a warning on standard error that names the pull
+  request.
 
 ## Using the library
 
@@ -139,7 +141,8 @@ console.log(pr?.number, pr?.title);
   returns the rejected pull requests with the reason, and `judgePullRequest` for one
   pull request by number.
 - `lib/pr.ts`: the `PullRequest` class, `fetchOpenPullRequests` and `fetchPullRequest`.
-- `lib/report.ts`: prints matches and rejections for the scripts.
+- `lib/report.ts`: prints matches and rejections for the scripts, and the warning for a
+  match with more than 100 comments or reviews.
 - `lib/github.ts`: the Octokit client, token resolution and failure reporting
   (`createGitHub`, `fetchLogin`, `exitWithFailure`). The functions in `lib/find.ts` build a
   client themselves; pass your own as `github` in their options to reuse one.
