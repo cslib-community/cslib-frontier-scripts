@@ -48,10 +48,14 @@ export async function createGitHub(): Promise<GitHub> {
     }
     throw error;
   }
-  // Retry and throttling stay at Octokit's defaults. Its warnings go to standard error,
-  // because standard output carries only results.
+  // Retries stay at Octokit's default, which covers a 502. Throttling is off: the plugin
+  // sends GraphQL requests one at a time and a second apart, which makes a run over every
+  // open pull request several times slower. Without it a rate-limit answer is not waited
+  // out and is reported as a failure. Warnings go to standard error, because standard
+  // output carries only results.
   return new sdk.Octokit({
     auth,
+    throttle: { enabled: false },
     log: {
       debug: () => {},
       info: () => {},

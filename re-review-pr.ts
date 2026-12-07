@@ -16,6 +16,7 @@ import {
   titleMatches,
 } from "./lib/criteria.ts";
 import { judgePullRequest, judgePullRequests, type Order } from "./lib/find.ts";
+import { exitWithFailure } from "./lib/github.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
 import { report } from "./lib/report.ts";
 
@@ -28,9 +29,10 @@ verdict that covers its current head, or an unexpired claim on it. A verdict on 
 head does not count, whoever gave it.
 
   --pr N                judge only pull request N, by the same criteria, and say why; exit
-                        status 0 if it qualifies and 1 if not. Run it right before claiming.
+                        status 0 if it qualifies, 1 if not and 2 when GitHub could not be
+                        asked. Run it right before claiming.
   --repo OWNER/NAME     repository (default ${DEFAULT_REPO})
-  --me LOGIN            your login (default: the account gh is signed in as)
+  --me LOGIN            your login (default: the account the token belongs to)
   --first               print only the first match
   --limit N             stop after N matches
   --order ORDER         oldest (default), newest, smallest or largest
@@ -65,7 +67,7 @@ if (values.help) {
   process.exit(0);
 }
 
-// Cheap criteria first. The ones after `checksGreen` share one `gh` call for each pull
+// Cheap criteria first. The ones after `checksGreen` share one request for each pull
 // request that gets that far.
 const criteria: Criterion[] = [isOpen, notDraft, notMine];
 if (values.author) {
@@ -96,7 +98,7 @@ if (values.pr !== undefined) {
     repo: values.repo,
     me: values.me,
     criterion: allOf(...criteria),
-  });
+  }).catch(exitWithFailure);
   if (values.json) {
     const fields = { number: pr.number, qualifies: verdict.pass, reason: verdict.reason };
     process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
@@ -120,7 +122,7 @@ const judged = await judgePullRequests({
   criterion: allOf(...criteria),
   order: values.order as Order | undefined,
   limit: values.first ? 1 : values.limit ? Number(values.limit) : undefined,
-});
+}).catch(exitWithFailure);
 
 // Most open pull requests are ones I never commented on. Saying so for each is noise.
 const relevant = judged.filter(

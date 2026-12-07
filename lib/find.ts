@@ -1,6 +1,6 @@
 // Find pull requests that meet a criterion.
 
-import { currentLogin } from "./gh.ts";
+import { createGitHub, fetchLogin, type GitHub } from "./github.ts";
 import { DEFAULT_REPO, fetchOpenPullRequests, fetchPullRequest, PullRequest } from "./pr.ts";
 import { type Context, type Criterion, reviewable, type Verdict } from "./criteria.ts";
 
@@ -10,8 +10,10 @@ export interface FindOptions {
   repo?: string;
   /** Defaults to `reviewable`. */
   criterion?: Criterion;
-  /** The reviewer's login. Defaults to the account `gh` is signed in as. */
+  /** The reviewer's login. Defaults to the account the token belongs to. */
   me?: string;
+  /** The client to ask GitHub with. Defaults to one built by `createGitHub`. */
+  github?: GitHub;
   /** Defaults to `oldest`: the pull request that has waited longest comes first. */
   order?: Order;
   /**
@@ -43,7 +45,11 @@ const compare: Record<Order, (a: PullRequest, b: PullRequest) => number> = {
 export async function judgePullRequests(options: FindOptions = {}): Promise<Judged[]> {
   const repo = options.repo ?? DEFAULT_REPO;
   const criterion = options.criterion ?? reviewable;
-  const [me, open] = await Promise.all([options.me ?? currentLogin(), fetchOpenPullRequests(repo)]);
+  const github = options.github ?? (await createGitHub());
+  const [me, open] = await Promise.all([
+    options.me ?? fetchLogin(github),
+    fetchOpenPullRequests(github, repo),
+  ]);
   const ctx: Context = { repo, me, open };
   const byOrder = compare[options.order ?? "oldest"];
   const tier = (pr: PullRequest) =>
@@ -51,7 +57,7 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
   const sorted = [...open].sort((a, b) => tier(a) - tier(b) || byOrder(a, b));
   const judged: Judged[] = [];
   let passed = 0;
-  // Judge a batch at a time, concurrently, so that criteria that call `gh` do not wait on
+  // Judge a batch at a time, concurrently, so that criteria that make a request do not wait on
   // one another. The results stay in order, and nothing after the last wanted match is kept.
   for (let i = 0; i < sorted.length; i += BATCH) {
     const batch = sorted.slice(i, i + BATCH);
@@ -70,17 +76,18 @@ export async function judgePullRequests(options: FindOptions = {}): Promise<Judg
  */
 export async function judgePullRequest(
   number: number,
-  options: Pick<FindOptions, "repo" | "criterion" | "me"> = {},
+  options: Pick<FindOptions, "repo" | "criterion" | "me" | "github"> = {},
 ): Promise<Judged> {
   const repo = options.repo ?? DEFAULT_REPO;
+  const github = options.github ?? (await createGitHub());
   const [me, pr] = await Promise.all([
-    options.me ?? currentLogin(),
-    fetchPullRequest(repo, number),
+    options.me ?? fetchLogin(github),
+    fetchPullRequest(github, repo, number),
   ]);
   return { pr, verdict: await (options.criterion ?? reviewable).check(pr, { repo, me, open: [] }) };
 }
 
-/** How many pull requests are judged at once, and so the most `gh` calls in flight. */
+/** How many pull requests are judged at once, and so the most requests in flight. */
 const BATCH = 16;
 
 /** The open pull requests that meet the criterion. */
