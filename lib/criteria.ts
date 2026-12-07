@@ -184,20 +184,6 @@ export const containsNoOpenHead = new Criterion("contains no other open head", a
 /** Not stacked: targets `main`, does not say it is stacked, and contains no other open head. */
 export const notStacked = allOf(targets("main"), descriptionNotStacked, containsNoOpenHead);
 
-/**
- * The default for picking a pull request to review: ready, someone else's, untouched,
- * unstacked and green. Ordered cheapest first.
- */
-export const reviewable = allOf(
-  notDraft,
-  notMine,
-  targets("main"),
-  noComments,
-  descriptionNotStacked,
-  checksGreen,
-  containsNoOpenHead,
-);
-
 // Criteria for a second look: pull requests the reviewer gave a verdict on, where the head
 // has since moved and the author has replied. `remarkedByMe` costs two searches in all; the
 // others share one `gh` call for each pull request they are asked about.
@@ -298,11 +284,27 @@ const CLAIM = /^\s*(?:\*\*)?CLAIM\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+).*?\bu
 const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=(\S+)/m;
 
 /**
+ * The reviewer has given no verdict on the pull request, on any head. Once there is one, the
+ * pull request belongs to `re-review-pr.ts`, which waits for the author's answer.
+ */
+export const noVerdictByMe = new Criterion("no verdict by me", async (pr, ctx) => {
+  if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
+  const mine = (await pr.activity()).remarks
+    .filter((r) => r.author === ctx.me)
+    .map(verdictOf)
+    .findLast((v) => v !== undefined);
+  return mine
+    ? fail(`my ${mine.kind} of ${mine.at}: use re-review-pr.ts`)
+    : pass(`no verdict by ${ctx.me}`);
+});
+
+/**
  * Nobody, the reviewer included, has given a verdict that covers the current head, and
  * nobody holds an unexpired claim on it. Otherwise the pull request is approved and about
  * to merge, or the next move is the author's, or the review is already under way.
  */
 export const headNotTaken = new Criterion("head not taken", async (pr) => {
+  if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
   const activity = await pr.activity();
   const { remarks } = activity;
   for (const r of remarks) {
@@ -323,6 +325,23 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
   }
   return pass(`no verdict or live claim at ${shortSha(pr.head)}`);
 });
+
+/**
+ * The default for picking a pull request to review: ready, someone else's, unstacked and
+ * green, not one the reviewer already gave a verdict on, and with nobody on the current
+ * head. Ordered cheapest first: the last three may each cost a `gh` call, though the two
+ * before `containsNoOpenHead` cost none for a pull request without comments or reviews.
+ */
+export const reviewable = allOf(
+  notDraft,
+  notMine,
+  targets("main"),
+  descriptionNotStacked,
+  checksGreen,
+  noVerdictByMe,
+  headNotTaken,
+  containsNoOpenHead,
+);
 
 /**
  * The default for picking a pull request to look at again: ready, someone else's, green,
