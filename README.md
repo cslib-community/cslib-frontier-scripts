@@ -34,9 +34,10 @@ lists the open pull requests that are
 - targeting `main`,
 - not stacked on another open pull request,
 - green: every check finished without failing,
-- not ones you gave a verdict on (those are for `re-review-pr.ts`, below), and
+- not ones you gave a verdict on (those are for `re-review-pr.ts`, below),
 - free at the current head: nobody has a verdict that covers it, and nobody holds an
-  unexpired claim on it.
+  unexpired claim on it, and
+- not held: no `HOLD` line is in force.
 
 They are printed as `#number`, author, size and title. The pull requests without any
 comment or review come first, and after them the ones that have been commented on,
@@ -53,8 +54,9 @@ node find-pr.ts --explain                    # also say why each other one was r
 node find-pr.ts --help
 ```
 
-`--allow-stacked` and `--any-checks` relax the corresponding criterion. `--untouched`
-tightens the last two into one: no comment and no review at all.
+`--allow-stacked`, `--any-checks` and `--allow-held` relax the corresponding criterion.
+`--untouched` tightens the verdict and claim criteria into one: no comment and no review at
+all.
 
 Some of the criteria need a closer look:
 
@@ -115,12 +117,18 @@ How the terms are read:
   commit and was given after the head was committed. An approval of an older head covers
   nothing, whoever gave it: a pull request you approved comes back when the author pushes
   and comments again.
+- **A hold is in force** when a `HOLD owner=<id> until=<time>` line has an `until` that is
+  still ahead and its owner has not posted `HOLD-RELEASED by=<id>` in a later comment or
+  review. A hold stops queueing, not review, but a held pull request is usually waiting for
+  something a review does not supply, such as a lower pull request or a source check, and
+  an approval of it cannot be queued. A hold does not name a head, so it outlasts a push.
+  Whether the account that posted the line has write access is not checked.
 - **Only the newest 100 comments and the newest 100 reviews** of a pull request are read.
   When a pull request has more and the answer rests on not finding something (no verdict by
-  you, no verdict or live claim at the head), an older verdict or claim may have been
-  missed. A rejection's reason then ends with "(only the newest 100 comments and reviews
-  read)", and a match is followed by a warning on standard error that names the pull
-  request.
+  you, no verdict or live claim at the head, no hold in force), an older verdict, claim or
+  hold may have been missed. A rejection's reason then ends with "(only the newest 100
+  comments and reviews read)", and a match is followed by a warning on standard error that
+  names the pull request.
 
 ## Using the library
 
