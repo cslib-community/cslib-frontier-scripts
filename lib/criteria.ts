@@ -330,11 +330,41 @@ export const headNotTaken = new Criterion("head not taken", async (pr) => {
   return pass(`no verdict or live claim at ${shortSha(pr.head)}${windowNote(activity)}`);
 });
 
+const HOLD = /^\s*(?:\*\*)?HOLD\b.*?\bowner=(\S+).*?\buntil=(\S+)/gm;
+const HOLD_RELEASE = /^\s*(?:\*\*)?HOLD-RELEASED\b.*?\bby=(\S+)/gm;
+
+/**
+ * No hold is in force: no `HOLD` line whose `until` is still ahead and whose owner has not
+ * posted `HOLD-RELEASED` in a later comment or review. A hold stops queueing, not review,
+ * but what a held pull request waits for is usually not a review, and an approval of it
+ * cannot be queued. A hold is on the pull request, not on a head, so a push does not end
+ * it. Whether the account that posted a line has write access is not checked.
+ */
+export const notHeld = new Criterion("not held", async (pr) => {
+  if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
+  const activity = await pr.activity();
+  const releasedAt = new Map<string, string>();
+  for (const r of activity.remarks) {
+    for (const m of r.body.matchAll(HOLD_RELEASE)) {
+      if (r.at > (releasedAt.get(m[1]) ?? "")) releasedAt.set(m[1], r.at);
+    }
+  }
+  for (const r of activity.remarks) {
+    for (const [, owner, until] of r.body.matchAll(HOLD)) {
+      if (Date.parse(until) > Date.now() && !((releasedAt.get(owner) ?? "") > r.at)) {
+        return fail(`${owner} holds it until ${until}`);
+      }
+    }
+  }
+  return pass(`no hold in force${windowNote(activity)}`);
+});
+
 /**
  * The default for picking a pull request to review: ready, someone else's, unstacked and
- * green, not one the reviewer already gave a verdict on, and with nobody on the current
- * head. Ordered cheapest first: the last three may each cost a request, though the two
- * before `containsNoOpenHead` cost none for a pull request without comments or reviews.
+ * green, not one the reviewer already gave a verdict on, with nobody on the current head
+ * and not held. Ordered cheapest first: the last four may each cost a request, though the
+ * three before `containsNoOpenHead` cost none for a pull request without comments or
+ * reviews, and share one request otherwise.
  */
 export const reviewable = allOf(
   notDraft,
@@ -344,6 +374,7 @@ export const reviewable = allOf(
   checksGreen,
   noVerdictByMe,
   headNotTaken,
+  notHeld,
   containsNoOpenHead,
 );
 

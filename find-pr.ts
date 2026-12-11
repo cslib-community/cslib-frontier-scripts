@@ -13,6 +13,7 @@ import {
   maxAdditions,
   noComments,
   notDraft,
+  notHeld,
   notMine,
   noVerdictByMe,
   targets,
@@ -27,8 +28,9 @@ const HELP = `Usage: node find-pr.ts [options]
 
 Lists open pull requests that are ready, not yours, target main, are not stacked on
 another open pull request, have green checks, and whose current head is free: nobody
-has a verdict that covers it or an unexpired claim on it. Pull requests you gave a
-verdict on are left to re-review-pr.ts. Those without any comment or review come first.
+has a verdict that covers it or an unexpired claim on it. Pull requests under an
+unexpired hold are left out, and those you gave a verdict on are left to
+re-review-pr.ts. Those without any comment or review come first.
 
   --repo OWNER/NAME     repository (default ${DEFAULT_REPO})
   --me LOGIN            your login (default: the account the token belongs to)
@@ -41,6 +43,7 @@ verdict on are left to re-review-pr.ts. Those without any comment or review come
   --untouched           only pull requests without any comment or review
   --allow-stacked       do not reject stacked pull requests
   --any-checks          do not require green checks
+  --allow-held          keep pull requests under an unexpired hold
   --explain             also print the rejected pull requests, with the reason
   --json                print matches as JSON
 `;
@@ -58,6 +61,7 @@ const { values } = parseArgs({
     untouched: { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
+    "allow-held": { type: "boolean" },
     explain: { type: "boolean" },
     json: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -99,6 +103,11 @@ if (!values["any-checks"]) {
 
 if (!values.untouched) {
   criteria.push(noVerdictByMe, headNotTaken);
+}
+
+// Costs nothing for a pull request without comments, so it needs no `--untouched` case.
+if (!values["allow-held"]) {
+  criteria.push(notHeld);
 }
 
 if (!values["allow-stacked"]) {
