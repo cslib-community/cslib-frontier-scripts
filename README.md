@@ -50,6 +50,7 @@ node find-pr.ts --order smallest --limit 5   # the five smallest
 node find-pr.ts --author schoppmp --max-additions 1500
 node find-pr.ts --title 'Crypto/LWE'
 node find-pr.ts --untouched                  # only those without any comment or review
+node find-pr.ts --asked                      # only those where you were asked by name
 node find-pr.ts --explain                    # also say why each other one was rejected
 node find-pr.ts --help
 ```
@@ -57,6 +58,14 @@ node find-pr.ts --help
 `--allow-stacked`, `--any-checks` and `--allow-held` relax the corresponding criterion.
 `--untouched` tightens the verdict and claim criteria into one: no comment and no review at
 all.
+
+`--asked` lists the pull requests where someone else mentioned you (`@login`) in a comment or
+review and you have posted nothing there since. It takes the place of the verdict, claim and
+hold criteria: a request by name stands when others have approved the current head or hold
+the pull request for your answer, and neither this default listing nor `re-review-pr.ts`
+shows such a pull request. Any later comment or review of yours, a claim line included,
+answers the mention. A mention in the description alone does not count. It costs one search,
+and one request for each pull request that mentions you.
 
 Some of the criteria need a closer look:
 

@@ -7,6 +7,7 @@
 import {
   type Activity,
   type Check,
+  fetchMentionedNumbers,
   fetchRemarkedNumbers,
   type PullRequest,
   type Remark,
@@ -357,6 +358,32 @@ export const notHeld = new Criterion("not held", async (pr) => {
     }
   }
   return pass(`no hold in force${windowNote(activity)}`);
+});
+
+const mentioned = new Map<string, Promise<Set<number>>>();
+
+/**
+ * Someone else has asked the reviewer by name and the reviewer has not answered: a comment
+ * or review by another account mentions `@me`, and the reviewer has posted nothing on the
+ * pull request since. Any later comment or review by the reviewer answers it, a claim line
+ * included. This is a request for a first look, which `answeredSinceMyVerdict` cannot see,
+ * and it stands whatever verdicts or holds others have on the pull request. One search in
+ * all finds the pull requests that mention the reviewer, so the request for the comments is
+ * made only for those. A mention in the description alone does not count.
+ */
+export const askedOfMe = new Criterion("asked of me", async (pr, ctx) => {
+  if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
+  const key = `${ctx.repo} ${ctx.me}`;
+  if (!mentioned.has(key)) mentioned.set(key, fetchMentionedNumbers(pr.github, ctx.repo, ctx.me));
+  if (!(await mentioned.get(key)!).has(pr.number)) return fail(`no mention of @${ctx.me}`);
+  const activity = await pr.activity();
+  const mention = new RegExp(`@${ctx.me.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`, "i");
+  const ask = activity.remarks.findLast((r) => r.author !== ctx.me && mention.test(r.body));
+  if (!ask) return fail(`no comment mentions @${ctx.me}${windowNote(activity)}`);
+  const answer = activity.remarks.findLast((r) => r.author === ctx.me && r.at > ask.at);
+  return answer
+    ? fail(`${ctx.me} answered at ${answer.at} the mention by ${ask.author} of ${ask.at}`)
+    : pass(`${ask.author} mentioned @${ctx.me} at ${ask.at}, unanswered`);
 });
 
 /**

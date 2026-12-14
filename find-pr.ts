@@ -4,6 +4,7 @@
 import { parseArgs } from "node:util";
 import {
   allOf,
+  askedOfMe,
   authoredBy,
   checksGreen,
   containsNoOpenHead,
@@ -41,6 +42,9 @@ re-review-pr.ts. Those without any comment or review come first.
   --max-additions N     at most N added lines
   --title REGEX         title must match (case-insensitive)
   --untouched           only pull requests without any comment or review
+  --asked               only pull requests where someone mentioned you in a comment or
+                        review and you have not commented since; verdicts and holds by
+                        others, and a verdict of yours, do not rule one out
   --allow-stacked       do not reject stacked pull requests
   --any-checks          do not require green checks
   --allow-held          keep pull requests under an unexpired hold
@@ -59,6 +63,7 @@ const { values } = parseArgs({
     "max-additions": { type: "string" },
     title: { type: "string" },
     untouched: { type: "boolean" },
+    asked: { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
     "allow-held": { type: "boolean" },
@@ -101,12 +106,16 @@ if (!values["any-checks"]) {
   criteria.push(checksGreen);
 }
 
-if (!values.untouched) {
+// A request by name stands whoever else has a verdict, a claim or a hold on the pull
+// request, so `--asked` takes the place of the three criteria that read those.
+if (values.asked) {
+  criteria.push(askedOfMe);
+} else if (!values.untouched) {
   criteria.push(noVerdictByMe, headNotTaken);
 }
 
 // Costs nothing for a pull request without comments, so it needs no `--untouched` case.
-if (!values["allow-held"]) {
+if (!values["allow-held"] && !values.asked) {
   criteria.push(notHeld);
 }
 

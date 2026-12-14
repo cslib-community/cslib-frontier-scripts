@@ -348,3 +348,20 @@ export async function fetchRemarkedNumbers(
   const found = await Promise.all([search("commenter"), search("reviewed-by")]);
   return new Set(found.flat().map((f) => f.number));
 }
+
+/**
+ * The numbers of the open pull requests of `repo` that mention `login`, in the description,
+ * a comment or a review. One search, so that a criterion can tell without a request for
+ * each pull request.
+ */
+export async function fetchMentionedNumbers(
+  github: GitHub,
+  repo: string,
+  login: string,
+): Promise<Set<number>> {
+  const found = await github.paginate(github.rest.search.issuesAndPullRequests, {
+    q: `repo:${repo} is:pr is:open mentions:${login}`,
+    per_page: 100,
+  });
+  return new Set(found.map((f) => f.number));
+}
