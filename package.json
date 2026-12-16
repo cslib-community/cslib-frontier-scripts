@@ -8,7 +8,6 @@
   },
   "scripts": {
     "find-pr": "node find-pr.ts",
-    "re-review-pr": "node re-review-pr.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "tsc --noEmit"

@@ -1,5 +1,5 @@
-// Print what a finder found: the matches on standard output, as lines or as JSON, and on
-// request the rejected pull requests with the reason on standard error.
+// Print what the finder found: the matches on standard output with their kind, as lines or
+// as JSON, and on request the rejected pull requests with the reason on standard error.
 
 import type { Judged } from "./find.ts";
 import type { PullRequest } from "./pr.ts";
@@ -17,17 +17,28 @@ export function windowWarning(pr: PullRequest): string | undefined {
     : undefined;
 }
 
+/**
+ * The warnings for a match: `windowWarning`, and that its head has no checks, which only a
+ * pull request the reviewer was asked about, or `--any-checks`, lets through.
+ */
+export function matchWarnings(pr: PullRequest): string[] {
+  const warnings = [windowWarning(pr)];
+  if (pr.checkState === null) warnings.push(`#${pr.number} has no checks reported on its head`);
+  return warnings.filter((w) => w !== undefined);
+}
+
 export interface ReportOptions {
   json?: boolean;
   explain?: boolean;
 }
 
 export function report(judged: Judged[], options: ReportOptions = {}): void {
-  const matches = judged.filter((j) => j.verdict.pass).map((j) => j.pr);
+  const matches = judged.filter((j) => j.verdict.pass);
 
   if (options.json) {
-    const fields = matches.map((pr) => ({
+    const fields = matches.map(({ pr, kind }) => ({
       number: pr.number,
+      kind,
       title: pr.title,
       author: pr.author,
       url: pr.url,
@@ -38,16 +49,15 @@ export function report(judged: Judged[], options: ReportOptions = {}): void {
     }));
     process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
   } else {
-    for (const pr of matches) {
+    for (const { pr, kind } of matches) {
       const size = `+${pr.additions}/-${pr.deletions}`;
-      console.log(`#${pr.number}\t${pr.author}\t${size}\t${pr.title}`);
+      console.log(`#${pr.number}\t${kind}\t${pr.author}\t${size}\t${pr.title}`);
     }
     if (matches.length === 0) console.log("No pull request meets the criteria.");
   }
 
-  for (const pr of matches) {
-    const warning = windowWarning(pr);
-    if (warning) console.error(warning);
+  for (const { pr } of matches) {
+    for (const warning of matchWarnings(pr)) console.error(warning);
   }
 
   if (options.explain) {
