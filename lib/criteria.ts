@@ -4,14 +4,7 @@
 // that need an extra request per pull request (comments, commits) then run only on
 // the few pull requests that are still candidates.
 
-import {
-  type Activity,
-  type Check,
-  fetchMentionedNumbers,
-  fetchRemarkedNumbers,
-  type PullRequest,
-  type Remark,
-} from "./pr.ts";
+import type { Activity, Check, PullRequest, Remark } from "./pr.ts";
 
 export interface Verdict {
   pass: boolean;
@@ -165,6 +158,15 @@ export const checksGreen = new Criterion("checks green", async (pr) => {
 
 const GREEN = new Set(["SUCCESS", "SKIPPED", "NEUTRAL"]);
 
+/**
+ * Like `checksGreen`, but a head with no checks at all passes. For a pull request the
+ * reviewer was asked about by name: the request stands while the workflow waits for
+ * approval, and `lib/report.ts` warns about the missing checks.
+ */
+export const checksGreenOrAbsent = new Criterion("checks green or absent", (pr, ctx) =>
+  pr.checkState === null ? pass("no checks reported") : checksGreen.check(pr, ctx),
+);
+
 // Expensive criteria: one extra request per pull request they are asked about.
 
 /** The branch does not contain the head of another open pull request. */
@@ -178,19 +180,21 @@ export const containsNoOpenHead = new Criterion("contains no other open head", a
 export const notStacked = allOf(targets("main"), descriptionNotStacked, containsNoOpenHead);
 
 // Criteria for a second look: pull requests the reviewer gave a verdict on, where the head
-// has since moved and the author has replied. `remarkedByMe` costs two searches in all; the
-// others share one request for each pull request they are asked about.
+// has since moved and the author has replied. They share one request for each pull request
+// they are asked about.
 
-const remarked = new Map<string, Promise<Set<number>>>();
-
-/** The reviewer has commented on or reviewed the pull request. */
+/**
+ * The reviewer has commented on or reviewed the pull request. Reads the comments. GitHub's
+ * search (`commenter:`, `reviewed-by:`) would answer for all pull requests at once, but its
+ * index runs days behind: on 2026-12-16 it knew none of the reviewer's comments of the two
+ * days before, so every pull request reviewed in that time was invisible here.
+ */
 export const remarkedByMe = new Criterion("remarked by me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
-  const key = `${ctx.repo} ${ctx.me}`;
-  if (!remarked.has(key)) remarked.set(key, fetchRemarkedNumbers(pr.github, ctx.repo, ctx.me));
-  return (await remarked.get(key)!).has(pr.number)
+  const activity = await pr.activity();
+  return activity.remarks.some((r) => r.author === ctx.me)
     ? pass(`${ctx.me} has commented`)
-    : fail(`no comment or review by ${ctx.me}`);
+    : fail(`no comment or review by ${ctx.me}${windowNote(activity)}`);
 });
 
 const VERDICT_LINE =
@@ -291,16 +295,16 @@ const RELEASE = /^\s*(?:\*\*)?CLAIM-RELEASED\b.*?\bhead=([0-9a-f]{7,40}).*?\bby=
 
 /**
  * The reviewer has given no verdict on the pull request, on any head. Once there is one, the
- * pull request belongs to `re-review-pr.ts`, and the reason says where it stands: the
- * verdict is on the current head, there is no new commit, the author has not answered, or a
- * second look is due. Only the last case names `re-review-pr.ts`, which rejects the others.
+ * pull request is one for a second look, and the reason says where it stands: the verdict
+ * is on the current head, there is no new commit, the author has not answered, or a second
+ * look is due.
  */
 export const noVerdictByMe = new Criterion("no verdict by me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return pass("untouched");
   const second = await secondLook(pr, ctx);
   // The activity is cached by `secondLook`, so this costs no request.
   if (!second) return pass(`no verdict by ${ctx.me}${windowNote(await pr.activity())}`);
-  return fail(second.pass ? `${second.reason}: use re-review-pr.ts` : second.reason);
+  return fail(second.pass ? `${second.reason}: due for re-review` : second.reason);
 });
 
 /**
@@ -360,24 +364,35 @@ export const notHeld = new Criterion("not held", async (pr) => {
   return pass(`no hold in force${windowNote(activity)}`);
 });
 
-const mentioned = new Map<string, Promise<Set<number>>>();
+/** A pattern for `@login` that does not match a longer login. */
+const mentionOf = (login: string) =>
+  new RegExp(`@${login.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`, "i");
+
+/**
+ * Someone else mentions the reviewer in a comment or review. Reads the comments and not
+ * GitHub's search, for the reason given at `remarkedByMe`.
+ */
+export const mentionsMe = new Criterion("mentions me", async (pr, ctx) => {
+  if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
+  const activity = await pr.activity();
+  const mention = mentionOf(ctx.me);
+  return activity.remarks.some((r) => r.author !== ctx.me && mention.test(r.body))
+    ? pass(`mentions @${ctx.me}`)
+    : fail(`no comment mentions @${ctx.me}${windowNote(activity)}`);
+});
 
 /**
  * Someone else has asked the reviewer by name and the reviewer has not answered: a comment
  * or review by another account mentions `@me`, and the reviewer has posted nothing on the
  * pull request since. Any later comment or review by the reviewer answers it, a claim line
- * included. This is a request for a first look, which `answeredSinceMyVerdict` cannot see,
- * and it stands whatever verdicts or holds others have on the pull request. One search in
- * all finds the pull requests that mention the reviewer, so the request for the comments is
- * made only for those. A mention in the description alone does not count.
+ * included. A mention counts as a request for a review whatever its wording, and it stands
+ * whatever verdicts or holds others have on the pull request. A mention in the description
+ * alone does not count.
  */
 export const askedOfMe = new Criterion("asked of me", async (pr, ctx) => {
   if (pr.commentCount + pr.reviewCount === 0) return fail("no comments or reviews");
-  const key = `${ctx.repo} ${ctx.me}`;
-  if (!mentioned.has(key)) mentioned.set(key, fetchMentionedNumbers(pr.github, ctx.repo, ctx.me));
-  if (!(await mentioned.get(key)!).has(pr.number)) return fail(`no mention of @${ctx.me}`);
   const activity = await pr.activity();
-  const mention = new RegExp(`@${ctx.me.replace(/[^\w-]/g, "\\$&")}(?![\\w-])`, "i");
+  const mention = mentionOf(ctx.me);
   const ask = activity.remarks.findLast((r) => r.author !== ctx.me && mention.test(r.body));
   if (!ask) return fail(`no comment mentions @${ctx.me}${windowNote(activity)}`);
   const answer = activity.remarks.findLast((r) => r.author === ctx.me && r.at > ask.at);
@@ -385,36 +400,3 @@ export const askedOfMe = new Criterion("asked of me", async (pr, ctx) => {
     ? fail(`${ctx.me} answered at ${answer.at} the mention by ${ask.author} of ${ask.at}`)
     : pass(`${ask.author} mentioned @${ctx.me} at ${ask.at}, unanswered`);
 });
-
-/**
- * The default for picking a pull request to review: ready, someone else's, unstacked and
- * green, not one the reviewer already gave a verdict on, with nobody on the current head
- * and not held. Ordered cheapest first: the last four may each cost a request, though the
- * three before `containsNoOpenHead` cost none for a pull request without comments or
- * reviews, and share one request otherwise.
- */
-export const reviewable = allOf(
-  notDraft,
-  notMine,
-  targets("main"),
-  descriptionNotStacked,
-  checksGreen,
-  noVerdictByMe,
-  headNotTaken,
-  notHeld,
-  containsNoOpenHead,
-);
-
-/**
- * The default for picking a pull request to look at again: ready, someone else's, green,
- * with a verdict from the reviewer that the author has since answered with a new head and
- * a comment, and with nobody already on the current head.
- */
-export const awaitingReReview = allOf(
-  remarkedByMe,
-  notDraft,
-  notMine,
-  checksGreen,
-  answeredSinceMyVerdict,
-  headNotTaken,
-);

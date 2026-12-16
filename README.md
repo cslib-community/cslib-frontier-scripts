@@ -27,90 +27,92 @@ with `npm run typecheck`. CI checks both.
 node find-pr.ts
 ```
 
-lists the open pull requests that are
+lists the open pull requests for you to review. None is a draft and none is yours. Each is
+printed as `#number`, kind, author, size and title. There are three kinds, listed in this
+order, and a pull request is of the first kind it meets:
 
-- not drafts,
-- not yours,
-- targeting `main`,
-- not stacked on another open pull request,
-- green: every check finished without failing,
-- not ones you gave a verdict on (those are for `re-review-pr.ts`, below),
-- free at the current head: nobody has a verdict that covers it, and nobody holds an
-  unexpired claim on it, and
-- not held: no `HOLD` line is in force.
+1. **`re-review`**: waiting for your second look. It is
+   - one you gave a verdict on,
+   - answered: since your most recent verdict the head has moved and the author has
+     commented,
+   - green: every check finished without failing, and
+   - not taken: nobody, you included, has a verdict that covers the current head, and
+     nobody holds an unexpired claim on it.
+2. **`fresh`**: nobody is on it. It is
+   - targeting `main` and not stacked on another open pull request,
+   - green,
+   - not one you gave a verdict on,
+   - free at the current head: nobody has a verdict that covers it, and nobody holds an
+     unexpired claim on it, and
+   - not held: no `HOLD` line is in force.
 
-They are printed as `#number`, author, size and title. The pull requests without any
-comment or review come first, and after them the ones that have been commented on,
-claimed or reviewed but whose current head is free. Each group is printed oldest first.
+   The pull requests without any comment or review come first, and after them the ones
+   that have been commented on, claimed or reviewed but whose current head is free.
+
+3. **`asked`**: someone else mentioned you (`@login`) in a comment or review and you have
+   posted nothing there since. A mention counts as a request for a review, whatever its
+   wording. The pull request targets `main` and is not stacked. Verdicts, claims and holds
+   by others do not rule it out: a request by name stands when others have approved the
+   current head or hold the pull request for your answer. Any later comment or review of
+   yours, a claim line included, answers the mention. A mention in the description alone
+   does not count. A head without checks does not rule it out either, and gets a warning
+   on standard error; failing or unfinished checks do.
+
+Because a pull request is of the first kind it meets, one that is free and also mentions
+you is listed as `fresh`. Each kind is printed oldest first.
 
 ```
-node find-pr.ts --first                      # just the one that has waited longest
+node find-pr.ts --first                      # the one to review next
 node find-pr.ts --first --json               # the same, as JSON
-node find-pr.ts --order smallest --limit 5   # the five smallest
+node find-pr.ts --kind re-review             # only one kind; repeat --kind for several
+node find-pr.ts --order smallest --limit 5
 node find-pr.ts --author schoppmp --max-additions 1500
 node find-pr.ts --title 'Crypto/LWE'
-node find-pr.ts --untouched                  # only those without any comment or review
-node find-pr.ts --asked                      # only those where you were asked by name
+node find-pr.ts --untouched                  # only fresh ones without any comment or review
 node find-pr.ts --explain                    # also say why each other one was rejected
 node find-pr.ts --help
 ```
 
-`--allow-stacked`, `--any-checks` and `--allow-held` relax the corresponding criterion.
-`--untouched` tightens the verdict and claim criteria into one: no comment and no review at
-all.
+`--first` and `--limit` count along the list, so `--first` prints a `re-review` when there
+is one, else a `fresh` one, else an `asked` one. `--order` applies within each kind. The
+JSON has `number`, `kind`, `title`, `author`, `url`, `head`, `additions`, `deletions` and
+`createdAt`.
 
-`--asked` lists the pull requests where someone else mentioned you (`@login`) in a comment or
-review and you have posted nothing there since. It takes the place of the verdict, claim and
-hold criteria: a request by name stands when others have approved the current head or hold
-the pull request for your answer, and neither this default listing nor `re-review-pr.ts`
-shows such a pull request. Any later comment or review of yours, a claim line included,
-answers the mention. A mention in the description alone does not count. It costs one search,
-and one request for each pull request that mentions you.
+`--allow-stacked` (fresh and asked), `--any-checks`, `--allow-held` (fresh) and
+`--allow-taken` (re-review and fresh) relax the corresponding criterion.
+
+`--explain` prints each rejected pull request with the reason of every kind that is about
+it. A kind is not about a pull request you never commented on (`re-review`) or that does
+not mention you (`asked`), so `--kind re-review --explain` lists only the pull requests you
+commented on.
+
+The repository moves fast, so a pull request that was listed can be approved or merged a
+few minutes later. Check again right before you claim one:
+
+```
+node find-pr.ts --pr 10095
+```
+
+judges that one pull request by the same criteria and says which kind it is, or why it is
+none. Its exit status is 0 when the pull request qualifies and 1 when it does not, which
+includes a pull request that has been merged or closed. It is 2 when GitHub could not be
+asked, which includes a number that is not a pull request: do not read that as "does not
+qualify". With `--json` it prints `number`, `qualifies`, `kind` and `reason`. It takes
+`--kind` and the other options too. It does not test whether the branch contains the head
+of another open pull request, which needs the list of all of them.
 
 Some of the criteria need a closer look:
 
 - **Not stacked** is three tests. A pull request can target `main` and still be stacked, so
   the finder also rejects a description that says "stacked on", "merge that first" or
   "depends on #N", and a branch that contains the head commit of another open pull request.
+  A `re-review` is not tested for stacking or for its base branch.
 - **Green** requires that checks exist. A head with no checks at all, such as a workflow
-  waiting for approval, is rejected.
+  waiting for approval, is rejected, except for an `asked` pull request.
 - **Free at the current head** does not mean untouched. A pull request qualifies when its
   only claim has expired or was released without a verdict, when every verdict is about an
-  older head, or when the comments are plain discussion. "How the terms are read" below
-  says what a verdict is and when it covers the head. It costs one request for each
+  older head, or when the comments are plain discussion. It costs one request for each
   pull request that has comments and passed everything before.
-
-## Finding a pull request to review again
-
-```
-node re-review-pr.ts
-```
-
-lists the open pull requests that are waiting for your second look. Each one is
-
-- not a draft and not yours,
-- one you gave a verdict on,
-- answered: since your most recent verdict the head has moved and the author has commented,
-- green, and
-- not taken: nobody, you included, has a verdict that covers the current head, and nobody
-  holds an unexpired claim on it.
-
-It takes `--first`, `--limit`, `--order`, `--author`, `--title`, `--json`, `--explain` and
-`--any-checks` as `find-pr.ts` does, and `--allow-taken` to relax the last criterion.
-`--explain` lists only the rejected pull requests you commented on.
-
-The repository moves fast, so a pull request that was listed can be approved or merged a
-few minutes later. Check again right before you claim one:
-
-```
-node re-review-pr.ts --pr 10095
-```
-
-judges that one pull request by the same criteria and says why. Its exit status is 0 when
-the pull request qualifies and 1 when it does not, which includes a pull request that has
-been merged or closed. It is 2 when GitHub could not be asked, which includes a number
-that is not a pull request: do not read that as "does not qualify". With `--json` it prints
-`number`, `qualifies` and `reason`.
 
 How the terms are read:
 
@@ -144,22 +146,30 @@ How the terms are read:
 Criteria are values that combine:
 
 ```ts
-import { allOf, authoredBy, maxAdditions, reviewable } from "./lib/criteria.ts";
+import { allOf, authoredBy, maxAdditions, notDraft, notMine } from "./lib/criteria.ts";
 import { pickPullRequest } from "./lib/find.ts";
+import { reviewKinds } from "./lib/kinds.ts";
 
-const small = reviewable.and(maxAdditions(1000), authoredBy("schoppmp").not());
-const pr = await pickPullRequest({ criterion: small, order: "smallest" });
+const small = allOf(notDraft, notMine, maxAdditions(1000), authoredBy("schoppmp").not());
+const pr = await pickPullRequest({
+  shared: small,
+  kinds: reviewKinds({ only: ["fresh"] }),
+  order: "smallest",
+});
 console.log(pr?.number, pr?.title);
 ```
 
 - `lib/criteria.ts`: the `Criterion` class, the combinators `allOf`, `anyOf` and `not`, the
-  built-in criteria, and the presets `reviewable`, `notStacked` and `awaitingReReview`.
+  built-in criteria, and the preset `notStacked`.
+- `lib/kinds.ts`: `reviewKinds`, which builds the three kinds, each a name, an optional
+  cheap gate and a criterion.
 - `lib/find.ts`: `findPullRequests`, `pickPullRequest` and `judgePullRequests`, which also
-  returns the rejected pull requests with the reason, and `judgePullRequest` for one
-  pull request by number.
+  returns the kind of each match and the rejected pull requests with the reason, and
+  `judgePullRequest` for one pull request by number. They take `shared`, the criterion
+  every kind requires, and `kinds`.
 - `lib/pr.ts`: the `PullRequest` class, `fetchOpenPullRequests` and `fetchPullRequest`.
-- `lib/report.ts`: prints matches and rejections for the scripts, and the warning for a
-  match with more than 100 comments or reviews.
+- `lib/report.ts`: prints matches and rejections for the script, and the warnings for a
+  match with more than 100 comments or reviews or without checks.
 - `lib/github.ts`: the Octokit client, token resolution and failure reporting
   (`createGitHub`, `fetchLogin`, `exitWithFailure`). The functions in `lib/find.ts` build a
   client themselves; pass your own as `github` in their options to reuse one.

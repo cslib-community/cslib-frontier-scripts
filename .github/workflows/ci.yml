@@ -26,4 +26,4 @@ jobs:
       - name: Type-check
         run: npm run typecheck
       - name: Smoke test
-        run: node find-pr.ts --help && node re-review-pr.ts --help
+        run: node find-pr.ts --help

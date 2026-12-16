@@ -1,59 +1,69 @@
 #!/usr/bin/env node
-// List pull requests worth reviewing. Run `node find-pr.ts --help`.
+// List pull requests to review. Run `node find-pr.ts --help`.
 
 import { parseArgs } from "node:util";
 import {
   allOf,
-  askedOfMe,
   authoredBy,
-  checksGreen,
-  containsNoOpenHead,
   type Criterion,
-  descriptionNotStacked,
-  headNotTaken,
   maxAdditions,
-  noComments,
   notDraft,
-  notHeld,
   notMine,
-  noVerdictByMe,
-  targets,
   titleMatches,
 } from "./lib/criteria.ts";
-import { judgePullRequests, type Order } from "./lib/find.ts";
+import { judgePullRequest, judgePullRequests, type Order } from "./lib/find.ts";
 import { exitWithFailure } from "./lib/github.ts";
+import { KIND_NAMES, type KindName, reviewKinds } from "./lib/kinds.ts";
 import { DEFAULT_REPO } from "./lib/pr.ts";
-import { report } from "./lib/report.ts";
+import { matchWarnings, report } from "./lib/report.ts";
 
 const HELP = `Usage: node find-pr.ts [options]
 
-Lists open pull requests that are ready, not yours, target main, are not stacked on
-another open pull request, have green checks, and whose current head is free: nobody
-has a verdict that covers it or an unexpired claim on it. Pull requests under an
-unexpired hold are left out, and those you gave a verdict on are left to
-re-review-pr.ts. Those without any comment or review come first.
+Lists the open pull requests for you to review, each with its kind. All are ready and not
+yours. The kinds, in the order they are listed; a pull request is of the first it meets:
 
+  re-review   You gave a verdict (APPROVE or REQUEST_CHANGES), and since your most recent
+              one the head has moved and the author has commented. Checks are green, and
+              nobody has a verdict that covers the current head or an unexpired claim on
+              it. A verdict on an older head does not count, whoever gave it.
+  fresh       Targets main, is not stacked on another open pull request, has green checks
+              and a free head: no verdict covers it and no unexpired claim is on it. You
+              have given no verdict, and no unexpired hold is in force. Pull requests
+              without any comment or review come first.
+  asked       Someone mentioned you in a comment or review and you have not commented
+              since. Targets main and is not stacked. Verdicts, claims and holds by others
+              do not rule it out, and neither does a head without checks, which gets a
+              warning; failing or unfinished checks do.
+
+  --kind KIND           only this kind; repeat for several
+  --pr N                judge only pull request N, by the same criteria, and say why; exit
+                        status 0 if it qualifies, 1 if not and 2 when GitHub could not be
+                        asked. Run it right before claiming. It does not test whether the
+                        branch contains the head of another open pull request.
   --repo OWNER/NAME     repository (default ${DEFAULT_REPO})
   --me LOGIN            your login (default: the account the token belongs to)
   --first               print only the first match
   --limit N             stop after N matches
-  --order ORDER         oldest (default), newest, smallest or largest, within each group
+  --order ORDER         oldest (default), newest, smallest or largest, within each kind
   --author LOGIN        only this author; repeat for several
   --max-additions N     at most N added lines
   --title REGEX         title must match (case-insensitive)
-  --untouched           only pull requests without any comment or review
-  --asked               only pull requests where someone mentioned you in a comment or
-                        review and you have not commented since; verdicts and holds by
-                        others, and a verdict of yours, do not rule one out
-  --allow-stacked       do not reject stacked pull requests
-  --any-checks          do not require green checks
-  --allow-held          keep pull requests under an unexpired hold
-  --explain             also print the rejected pull requests, with the reason
-  --json                print matches as JSON
+  --untouched           only fresh pull requests without any comment or review
+  --allow-stacked       fresh and asked: do not reject stacked pull requests
+  --any-checks          do not look at the checks
+  --allow-held          fresh: keep pull requests under an unexpired hold
+  --allow-taken         re-review and fresh: keep pull requests with a verdict or a claim
+                        on the current head
+  --explain             also print the rejected pull requests, with the reason of each kind
+                        that is about them
+  --json                print matches as JSON; with --pr, the number, verdict, kind and
+                        reason
 `;
 
 const { values } = parseArgs({
   options: {
+    kind: { type: "string", multiple: true },
+    pr: { type: "string" },
     repo: { type: "string" },
     me: { type: "string" },
     first: { type: "boolean" },
@@ -63,10 +73,10 @@ const { values } = parseArgs({
     "max-additions": { type: "string" },
     title: { type: "string" },
     untouched: { type: "boolean" },
-    asked: { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
     "allow-held": { type: "boolean" },
+    "allow-taken": { type: "boolean" },
     explain: { type: "boolean" },
     json: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -78,57 +88,76 @@ if (values.help) {
   process.exit(0);
 }
 
-// Cheap criteria first; the ones that may cost a request per pull request go last. The
-// two that read the comments cost nothing for a pull request that has none.
-const criteria: Criterion[] = [notDraft, notMine];
+const isKind = (name: string): name is KindName => KIND_NAMES.some((k) => k === name);
+const unknown = values.kind?.find((k) => !isKind(k));
+if (unknown !== undefined) {
+  console.error(`--kind takes ${KIND_NAMES.join(", ")}, not "${unknown}"`);
+  process.exit(2);
+}
 
+let number: number | undefined;
+if (values.pr !== undefined) {
+  number = Number(values.pr.replace(/^#/, ""));
+  if (!Number.isInteger(number) || number <= 0) {
+    console.error(`--pr takes a pull request number, not "${values.pr}"`);
+    process.exit(2);
+  }
+}
+
+// What every kind requires. These read only what the list of pull requests returned.
+const shared: Criterion[] = [notDraft, notMine];
 if (values.author) {
-  criteria.push(authoredBy(...values.author));
-}
-
-if (!values["allow-stacked"]) {
-  criteria.push(targets("main"), descriptionNotStacked);
-}
-
-if (values.untouched) {
-  criteria.push(noComments);
+  shared.push(authoredBy(...values.author));
 }
 
 if (values["max-additions"]) {
-  criteria.push(maxAdditions(Number(values["max-additions"])));
+  shared.push(maxAdditions(Number(values["max-additions"])));
 }
 
 if (values.title) {
-  criteria.push(titleMatches(new RegExp(values.title, "i")));
+  shared.push(titleMatches(new RegExp(values.title, "i")));
 }
 
-if (!values["any-checks"]) {
-  criteria.push(checksGreen);
-}
+const kinds = reviewKinds({
+  // An untouched pull request has no verdict of mine and no mention, so it can only be fresh.
+  only: values.untouched ? ["fresh"] : values.kind?.filter(isKind),
+  untouched: values.untouched,
+  allowStacked: values["allow-stacked"],
+  anyChecks: values["any-checks"],
+  allowHeld: values["allow-held"],
+  allowTaken: values["allow-taken"],
+  single: number !== undefined,
+});
 
-// A request by name stands whoever else has a verdict, a claim or a hold on the pull
-// request, so `--asked` takes the place of the three criteria that read those.
-if (values.asked) {
-  criteria.push(askedOfMe);
-} else if (!values.untouched) {
-  criteria.push(noVerdictByMe, headNotTaken);
-}
-
-// Costs nothing for a pull request without comments, so it needs no `--untouched` case.
-if (!values["allow-held"] && !values.asked) {
-  criteria.push(notHeld);
-}
-
-if (!values["allow-stacked"]) {
-  criteria.push(containsNoOpenHead);
+if (number !== undefined) {
+  const { pr, verdict, kind } = await judgePullRequest(number, {
+    repo: values.repo,
+    me: values.me,
+    shared: allOf(...shared),
+    kinds,
+  }).catch(exitWithFailure);
+  if (values.json) {
+    const fields = { number: pr.number, qualifies: verdict.pass, kind, reason: verdict.reason };
+    process.stdout.write(JSON.stringify(fields, null, 2) + "\n");
+  } else {
+    console.log(
+      verdict.pass
+        ? `#${pr.number} qualifies as ${kind} at ${pr.head.slice(0, 7)}`
+        : `#${pr.number} does not qualify: ${verdict.reason}`,
+    );
+  }
+  if (verdict.pass) {
+    for (const warning of matchWarnings(pr)) console.error(warning);
+  }
+  process.exit(verdict.pass ? 0 : 1);
 }
 
 const judged = await judgePullRequests({
   repo: values.repo,
   me: values.me,
-  criterion: allOf(...criteria),
+  shared: allOf(...shared),
+  kinds,
   order: values.order as Order | undefined,
-  untouchedFirst: true,
   limit: values.first ? 1 : values.limit ? Number(values.limit) : undefined,
 }).catch(exitWithFailure);
 
