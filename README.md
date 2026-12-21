@@ -69,6 +69,7 @@ node find-pr.ts --order smallest --limit 5
 node find-pr.ts --author schoppmp --max-additions 1500
 node find-pr.ts --title 'Crypto/LWE'
 node find-pr.ts --untouched                  # only fresh ones without any comment or review
+node find-pr.ts --allow-conflicts            # also ones that conflict with their base
 node find-pr.ts --explain                    # also say why each other one was rejected
 node find-pr.ts --help
 ```
@@ -80,6 +81,12 @@ JSON has `number`, `kind`, `title`, `author`, `url`, `head`, `additions`, `delet
 
 `--allow-stacked` (fresh and asked), `--any-checks`, `--allow-held` (fresh) and
 `--allow-taken` (re-review and fresh) relax the corresponding criterion.
+
+A pull request that conflicts with its base is left out, whatever its kind: it can be
+reviewed, but it cannot be queued until the author merges the base in. `--allow-conflicts`
+lists such pull requests too. When GitHub has not worked out yet whether a pull request
+conflicts, it is listed with a warning on standard error; `--pr` right before claiming asks
+again.
 
 `--explain` prints each rejected pull request with the reason of every kind that is about
 it. A kind is not about a pull request you never commented on (`re-review`) or that does

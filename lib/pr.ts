@@ -9,7 +9,7 @@ import type { GitHub } from "./github.ts";
 export const DEFAULT_REPO = "cslib-community/cslib-frontier";
 
 const NODE_FIELDS = `
-  number title url state isDraft baseRefName headRefName headRefOid
+  number title url state isDraft mergeable baseRefName headRefName headRefOid
   additions deletions changedFiles body createdAt updatedAt
   author { login }
   comments { totalCount }
@@ -87,12 +87,16 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
 
 export type State = "OPEN" | "MERGED" | "CLOSED";
 
+/** Whether the head merges into the base. UNKNOWN: GitHub has not computed it yet. */
+export type Mergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
+
 interface ListNode {
   number: number;
   state: State;
   title: string;
   url: string;
   isDraft: boolean;
+  mergeable: Mergeable;
   baseRefName: string;
   headRefName: string;
   headRefOid: string;
@@ -183,6 +187,11 @@ export class PullRequest {
   /** Always OPEN for a pull request from `fetchOpenPullRequests`. */
   readonly state: State;
   readonly isDraft: boolean;
+  /**
+   * Whether the head merges into the base without a conflict. UNKNOWN when GitHub has not
+   * computed the answer yet, which asking starts.
+   */
+  readonly mergeable: Mergeable;
   readonly base: string;
   readonly headRef: string;
   readonly head: string;
@@ -215,6 +224,7 @@ export class PullRequest {
     this.author = n.author?.login ?? "ghost";
     this.state = n.state;
     this.isDraft = n.isDraft;
+    this.mergeable = n.mergeable;
     this.base = n.baseRefName;
     this.headRef = n.headRefName;
     this.head = n.headRefOid;
