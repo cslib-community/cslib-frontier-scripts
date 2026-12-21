@@ -93,6 +93,16 @@ export const notDraft = new Criterion("not a draft", (pr) =>
   pr.isDraft ? fail("is a draft") : pass("ready for review"),
 );
 
+/**
+ * The head merges into the base without a conflict. A merge state GitHub has not computed
+ * yet passes, and `lib/report.ts` warns about it: `find-pr.ts --pr N`, run before claiming,
+ * asks again.
+ */
+export const noConflicts = new Criterion("no conflicts", (pr) => {
+  if (pr.mergeable === "CONFLICTING") return fail(`conflicts with ${pr.base}`);
+  return pr.mergeable === "MERGEABLE" ? pass("mergeable") : pass("merge state not computed yet");
+});
+
 /** Not written by the reviewer. */
 export const notMine = new Criterion("not mine", (pr, ctx) =>
   pr.author === ctx.me ? fail(`authored by ${ctx.me}`) : pass(`authored by ${pr.author}`),

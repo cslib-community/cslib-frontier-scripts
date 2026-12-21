@@ -7,6 +7,7 @@ import {
   authoredBy,
   type Criterion,
   maxAdditions,
+  noConflicts,
   notDraft,
   notMine,
   titleMatches,
@@ -49,6 +50,7 @@ yours. The kinds, in the order they are listed; a pull request is of the first i
   --max-additions N     at most N added lines
   --title REGEX         title must match (case-insensitive)
   --untouched           only fresh pull requests without any comment or review
+  --allow-conflicts     keep pull requests that conflict with their base
   --allow-stacked       fresh and asked: do not reject stacked pull requests
   --any-checks          do not look at the checks
   --allow-held          fresh: keep pull requests under an unexpired hold
@@ -73,6 +75,7 @@ const { values } = parseArgs({
     "max-additions": { type: "string" },
     title: { type: "string" },
     untouched: { type: "boolean" },
+    "allow-conflicts": { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
     "allow-held": { type: "boolean" },
@@ -106,6 +109,10 @@ if (values.pr !== undefined) {
 
 // What every kind requires. These read only what the list of pull requests returned.
 const shared: Criterion[] = [notDraft, notMine];
+if (!values["allow-conflicts"]) {
+  shared.push(noConflicts);
+}
+
 if (values.author) {
   shared.push(authoredBy(...values.author));
 }

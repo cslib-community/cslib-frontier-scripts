@@ -18,12 +18,16 @@ export function windowWarning(pr: PullRequest): string | undefined {
 }
 
 /**
- * The warnings for a match: `windowWarning`, and that its head has no checks, which only a
- * pull request the reviewer was asked about, or `--any-checks`, lets through.
+ * The warnings for a match: `windowWarning`, that its head has no checks, which only a
+ * pull request the reviewer was asked about, or `--any-checks`, lets through, and that
+ * GitHub has not computed its merge state, which `noConflicts` lets through.
  */
 export function matchWarnings(pr: PullRequest): string[] {
   const warnings = [windowWarning(pr)];
   if (pr.checkState === null) warnings.push(`#${pr.number} has no checks reported on its head`);
+  if (pr.mergeable === "UNKNOWN") {
+    warnings.push(`#${pr.number}: GitHub has not computed the merge state yet; it may conflict`);
+  }
   return warnings.filter((w) => w !== undefined);
 }
 
