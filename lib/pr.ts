@@ -85,7 +85,45 @@ query($owner: String!, $name: String!, $number: Int!, $cursor: String) {
   }
 }`;
 
+// The numbers a pull request names, each asked for under its own alias. A number that is a
+// pull request answers with its type alone.
+const namedQuery = (numbers: number[]) => `
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    ${numbers
+      .map(
+        (n) =>
+          `i${n}: issueOrPullRequest(number: ${n}) { __typename ... on Issue { number state stateReason } }`,
+      )
+      .join("\n    ")}
+  }
+}`;
+
 export type State = "OPEN" | "MERGED" | "CLOSED";
+
+/** An issue a pull request names on the first line of its body. */
+export interface NamedIssue {
+  number: number;
+  state: "OPEN" | "CLOSED";
+  /** For a closed issue: COMPLETED, NOT_PLANNED or DUPLICATE. Null for an open one. */
+  stateReason: string | null;
+}
+
+/**
+ * The numbers written as `#N` on the first line of `body`, each once, in order. That line
+ * is where a pull request says what it belongs to (`Part of #N.`); `#N` further down is
+ * context. Pull requests here do not use closing keywords, so GitHub's own
+ * `closingIssuesReferences` is empty.
+ */
+export function namedNumbers(body: string): number[] {
+  const firstLine = body.split("\n", 1)[0];
+  return [...new Set([...firstLine.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1])))];
+}
+
+/** What `namedQuery` answers with: null for a number that does not exist. */
+interface NamedView {
+  repository: Record<string, ({ __typename: string } & Partial<NamedIssue>) | null>;
+}
 
 /** Whether the head merges into the base. UNKNOWN: GitHub has not computed it yet. */
 export type Mergeable = "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
@@ -214,6 +252,7 @@ export class PullRequest {
   private checksPromise: Promise<Check[]> | undefined;
   private commitsPromise: Promise<string[]> | undefined;
   private activityPromise: Promise<Activity> | undefined;
+  private namedIssuesPromise: Promise<NamedIssue[]> | undefined;
 
   constructor(github: GitHub, repo: string, n: ListNode) {
     this.github = github;
@@ -315,6 +354,37 @@ export class PullRequest {
         truncated: r.comments.pageInfo.hasPreviousPage || r.reviews.pageInfo.hasPreviousPage,
       }));
     return this.activityPromise;
+  }
+
+  /**
+   * The issues named on the first line of the body, with their state, in one request.
+   * A number that is a pull request or does not exist is left out. Fetched once; without a
+   * number there is no request.
+   */
+  namedIssues(): Promise<NamedIssue[]> {
+    const numbers = namedNumbers(this.body);
+    const [owner, name] = this.repo.split("/");
+    this.namedIssuesPromise ??=
+      numbers.length === 0
+        ? Promise.resolve([])
+        : this.github
+            .graphql<NamedView>(namedQuery(numbers), { owner, name })
+            // GitHub reports a number that does not exist as an error next to the rest of
+            // the answer. Only that error is tolerated.
+            .catch((error: unknown) => {
+              const e = error as { errors?: { type?: string }[]; data?: NamedView | null };
+              const missing = e.errors?.every((x) => x.type === "NOT_FOUND");
+              if (missing && e.data?.repository) return e.data;
+              throw error;
+            })
+            .then((r) =>
+              Object.values(r.repository).flatMap((n) =>
+                n?.__typename === "Issue"
+                  ? [{ number: n.number!, state: n.state!, stateReason: n.stateReason ?? null }]
+                  : [],
+              ),
+            );
+    return this.namedIssuesPromise;
   }
 }
 

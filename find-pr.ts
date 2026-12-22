@@ -6,6 +6,7 @@ import {
   allOf,
   authoredBy,
   type Criterion,
+  issueOpen,
   maxAdditions,
   noConflicts,
   notDraft,
@@ -51,6 +52,8 @@ yours. The kinds, in the order they are listed; a pull request is of the first i
   --title REGEX         title must match (case-insensitive)
   --untouched           only fresh pull requests without any comment or review
   --allow-conflicts     keep pull requests that conflict with their base
+  --allow-closed-issue  keep pull requests whose body names, on its first line, an issue
+                        that is closed
   --allow-stacked       fresh and asked: do not reject stacked pull requests
   --any-checks          do not look at the checks
   --allow-held          fresh: keep pull requests under an unexpired hold
@@ -76,6 +79,7 @@ const { values } = parseArgs({
     title: { type: "string" },
     untouched: { type: "boolean" },
     "allow-conflicts": { type: "boolean" },
+    "allow-closed-issue": { type: "boolean" },
     "allow-stacked": { type: "boolean" },
     "any-checks": { type: "boolean" },
     "allow-held": { type: "boolean" },
@@ -107,7 +111,8 @@ if (values.pr !== undefined) {
   }
 }
 
-// What every kind requires. These read only what the list of pull requests returned.
+// What every kind requires. All but the last read only what the list of pull requests
+// returned.
 const shared: Criterion[] = [notDraft, notMine];
 if (!values["allow-conflicts"]) {
   shared.push(noConflicts);
@@ -123,6 +128,11 @@ if (values["max-additions"]) {
 
 if (values.title) {
   shared.push(titleMatches(new RegExp(values.title, "i")));
+}
+
+// Last, because it makes a request for a pull request that names an issue.
+if (!values["allow-closed-issue"]) {
+  shared.push(issueOpen);
 }
 
 const kinds = reviewKinds({
