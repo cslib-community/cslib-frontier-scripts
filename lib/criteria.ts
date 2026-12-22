@@ -103,6 +103,26 @@ export const noConflicts = new Criterion("no conflicts", (pr) => {
   return pr.mergeable === "MERGEABLE" ? pass("mergeable") : pass("merge state not computed yet");
 });
 
+/**
+ * No issue named on the first line of the body is closed, whatever the reason it was closed
+ * for. One request, and none when the line names no number, so it goes after the criteria
+ * above. A closed umbrella tracker rejects too, although its pull requests may still be
+ * wanted: `--allow-closed-issue` leaves this out.
+ */
+export const issueOpen = new Criterion("issue open", async (pr) => {
+  const issues = await pr.namedIssues();
+  const closed = issues.filter((i) => i.state === "CLOSED");
+  if (closed.length > 0) {
+    const reason = (r: string | null) => (r ? ` (${r.toLowerCase().replaceAll("_", " ")})` : "");
+    return fail(
+      closed.map((i) => `issue #${i.number} is closed${reason(i.stateReason)}`).join(", "),
+    );
+  }
+  return issues.length === 0
+    ? pass("names no issue")
+    : pass(issues.map((i) => `issue #${i.number} is open`).join(", "));
+});
+
 /** Not written by the reviewer. */
 export const notMine = new Criterion("not mine", (pr, ctx) =>
   pr.author === ctx.me ? fail(`authored by ${ctx.me}`) : pass(`authored by ${pr.author}`),

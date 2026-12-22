@@ -70,6 +70,7 @@ node find-pr.ts --author schoppmp --max-additions 1500
 node find-pr.ts --title 'Crypto/LWE'
 node find-pr.ts --untouched                  # only fresh ones without any comment or review
 node find-pr.ts --allow-conflicts            # also ones that conflict with their base
+node find-pr.ts --allow-closed-issue         # also ones whose issue is closed
 node find-pr.ts --explain                    # also say why each other one was rejected
 node find-pr.ts --help
 ```
@@ -87,6 +88,12 @@ reviewed, but it cannot be queued until the author merges the base in. `--allow-
 lists such pull requests too. When GitHub has not worked out yet whether a pull request
 conflicts, it is listed with a warning on standard error; `--pr` right before claiming asks
 again.
+
+A pull request whose issue is closed is left out too, whatever its kind and whatever the
+reason the issue was closed for. Its issues are the ones the first line of its body names
+(`Part of #17987.`); a number there that is a pull request does not count, and neither does
+a number further down. `--allow-closed-issue` lists such pull requests too. Use it when a
+maintainer has closed an umbrella issue and said that its open pull requests still stand.
 
 `--explain` prints each rejected pull request with the reason of every kind that is about
 it. A kind is not about a pull request you never commented on (`re-review`) or that does
